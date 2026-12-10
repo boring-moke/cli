@@ -1,6 +1,6 @@
 # 更新记录
 
-## 0.2.1 — 准备中，尚未发布
+## 0.2.1 — CI验收完成，npm发布验证待确认
 
 - TTY首次运行与显式setup选择全局env/data根；非TTY/JSON/MCP/帮助/版本/dry-run不自动交互。
 - 全局appHome/.env保存两根和公开Logto参数，一级功能与二级动作媒体覆盖；动作禁止DATA_DIR。
@@ -12,7 +12,9 @@
 - 用户本人真实DeviceFlow登录成功，两个resource往返刷新均验签和audience通过，refresh token持久轮换；会话库schema2、integrity ok。
 - 隔离profile的无参数TTY引导成功选择并保存两根，Key留空，无媒体请求。
 - scope仅openid/profile/offline_access，未调用受保护MCP业务API，未执行真实logout撤销，保留用户登录。
-- stdout重定向门控实测及多平台新CI待完成；0.2.1尚未发布。
+- 真实PTY向导、异cwd发现、stdout重定向不交互门控通过。
+- CI48643095574/head3280797四目标全成功：Windows165项，Unix各173项；原生构建、五tgz审计、Windows离线安装和CLI/MCP/auth/SQLite smoke通过。
+- npm0.2.1上传命令已启动，尚待五包成功回执与注册表在线安装验证。
 
 
 ## 0.2.0 — 2026-12-11

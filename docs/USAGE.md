@@ -1,6 +1,6 @@
 # BoringMokeCli 0.2.1 使用手册
 
-**本版正在准备，尚未发布；新功能测试与真实云登录结果待完成。** 0.2.0的正式发布记录单独保留。
+**0.2.1本地及四平台CI通过，npm发布和在线安装验收待完成。** 0.2.0的正式发布记录单独保留。
 
 ## 1. 入口与安装
 
@@ -16,7 +16,7 @@ npm正式版0.2.0已发布并验证。0.2.1发布后可安装 `boring-moke-cli@0
 
 ## 2. 首次引导与配置层级
 
-本文为 **0.2.1 准备版，尚未发布**。TTY 终端执行 `bmcli` 或 `bmcli ig` 且无动作时，配置或数据缺失会启动引导；也可显式 `bmcli setup` 或 `bmcli ig config setup`。已有配置不覆盖。
+本文为 **0.2.1发布候选，本地与四平台CI已通过**。TTY 终端执行 `bmcli` 或 `bmcli ig` 且无动作时，配置或数据缺失会启动引导；也可显式 `bmcli setup` 或 `bmcli ig config setup`。已有配置不覆盖。
 
 非 TTY、JSON、MCP、帮助、版本和 dry-run 不自动交互。缺配置时返回可操作信息与 `nextCommand`。自动化可明确指定两根：
 
@@ -82,7 +82,7 @@ bmcli db check --json
 
 Native Device Flow 没有 App Secret，默认请求两个 resource 并先取得首个 resource token；切换资源时 `auth refresh --resource URL`，每个 token audience 分别验证。默认退出尝试远端撤销，失败不声称远端已退出。`--local-only` 仅清本地会话。
 
-会话在 `dataRoot/bmcli.sqlite3`，不受功能 DATA_DIR 或 `--data-dir` 影响。数据库提供 migrate、backup、repair、restore、clear --force，升级前备份、事务和未来版本保护，不以清空假称修复。新登录与迁移验证尚待完成。详见 [AUTH.md](AUTH.md)、[DATABASE.md](DATABASE.md)。
+会话在 `dataRoot/bmcli.sqlite3`，不受功能 DATA_DIR 或 `--data-dir` 影响。数据库提供 migrate、backup、repair、restore、clear --force，升级前备份、事务和未来版本保护，不以清空假称修复。真实登录、资源刷新及CI中的SQLite迁移/check已通过；真实logout与受保护业务API未执行。详见 [AUTH.md](AUTH.md)、[DATABASE.md](DATABASE.md)。
 
 ## 3. 命令和共用选项
 

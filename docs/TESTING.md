@@ -1,41 +1,42 @@
 # 测试与发布验证
 
-## 0.2.1 本地验证：已通过项目与待验证边界
+## 0.2.1：本地与四平台CI通过，npm发布验证待完成
 
-记录日期：2026-12-11（Asia/Shanghai）。0.2.1仍未发布，本次跨平台新CI尚未完成。以下为本地实际结果，不继承0.2.0的通过记录。
+记录日期：2026-12-11（Asia/Shanghai）。源码提交 [3280797](https://github.com/boring-moke/cli/commit/3280797)，[CI运行48643095574](https://github.com/boring-moke/cli/actions/runs/48643095574) 四目标的测试、原生release构建和npm打包全部成功。
 
-| 项目 | 已确认结果 |
-| --- | --- |
-| Rust模块测试 | 116/116通过 |
-| CLI集成测试 | 38/38通过 |
-| MCP集成测试 | 11/11通过 |
-| Rust合计 | **165/165通过** |
-| Clippy / release构建 | 本地Windows通过，Clippy为 `-D warnings` |
-| npm启动器测试 | 共21项：20通过、0失败，1项POSIX权限检查在Windows跳过 |
-| 真实TTY首次引导 | 隔离profile中无参数运行，选择自定义env/data根并持久化全局.env，媒体Key留空，通过 |
-| 异cwd配置发现 | 真实PTY选择两根后，从另一cwd以 --json 正确重新发现，全局配置持久化通过 |
-| stdout重定向引导门控 | 通过：仅stdin/stderr为TTY而stdout重定向时，不启动向导且不创建配置 |
-| Cargo源码包清单 | 37文件，仅有.env-sample及两个公开*.env-sample，无实际.env或会话 |
-| 0.2.1多平台新CI | 待新运行，不声明全平台通过 |
-| 0.2.1注册表发布 | 尚未执行 |
+| 目标 | Rust测试 | npm测试 |
+| --- | --- | --- |
+| Windows x64 | 165通过 = 116模块 + 38CLI + 11MCP | 20通过、1项POSIX权限检查跳过 |
+| Linux x64 GNU | 173通过 = 124模块 + 38CLI + 11MCP | 15通过、6项平台特定检查跳过 |
+| macOS 26 arm64 | 173通过 = 124模块 + 38CLI + 11MCP | 15通过、6项平台特定检查跳过 |
+| macOS 15 x64 | 173通过 = 124模块 + 38CLI + 11MCP | 15通过、6项平台特定检查跳过 |
 
-### 真实云登录与资源切换
+平台跳过不代替原生构建；四个目标均另行执行真实release编译和平台包生成。本地WindowsClippy -D warnings与release构建通过，首次运行和重定向门控已实测。
 
-用户本人完成Device Flow授权，登录成功。随后从 `https://www.mokeaigc.ai/mcp` 切换到 `https://www.mokeaigc.com/mcp`，再切回前者；各次token均通过验签和目标audience验证，refresh token轮换持久化成功。
+### 包审计与离线安装
 
-授权scope仅为 `openid profile offline_access`。未调用受保护MCP业务API，因此不声明业务权限或业务调用通过。当前保留用户登录状态，没有执行真实logout或远端撤销。
+- 五个tgz审计通过：主包7文件，四个原生包各5文件。
+- PE/ELF/Mach-O架构、SHA-256、POSIX 0755及发布范围检查通过，无真实.env、数据库、备份或用户会话。
+- Windows CI tgz在独立global prefix中禁用安装脚本离线安装成功。
+- 新smoke覆盖：全局bootstrap、一级/二级Key、异cwd发现、dry-run按动作输出、MCP五工具、隔离profile未登录状态、SQLite schema2迁移与check。
+- 本机原生程序已升级为0.2.1，auth status也验证通过，用户会话继续保留。
+- Cargo源码包清单37文件，仅含.env-sample和两个公开*.env-sample。
 
-实际用户SQLite会话库检查为schema 2、integrity ok。这证明本次会话持久化与库检查成功，不等于已执行真实用户库的迁移、损坏修复、恢复或清空演练。
+### 真实登录与首次运行
 
-本记录不包含用户subject、设备码、token、数据库内容或实际备份。真实会话保留在本地，不能进入源码或发布包。
+用户本人完成Device Flow授权。资源.ai → .com → .ai刷新均通过验签和目标audience验证，refresh token持久轮换成功。实际用户SQLite会话库schema2、integrity ok。
 
-### 配置与剩余验证
+scope仅openid profile offline_access。没有调用受保护MCP业务API，不声明业务权限或业务调用通过；没有执行真实logout/远端撤销，保持用户登录。
 
-本地测试覆盖默认用户布局、全局两根、功能/动作配置、单文件模式、共享索引与机器接口。首次TTY引导使用隔离profile，实际选择自定义根并保存全局文件，没有媒体生成请求。
+隔离profile真实PTY无参数向导选择自定义env/data根并保存全局.env，Key留空。异cwd --json重新发现正确。仅stdin/stderr为TTY而stdout重定向时，不启动向导、不创建配置，实测通过。
 
-后续需完成当前提交的多平台CI、最终产物审计和0.2.1发布验收。MSRV1.89的声明不当作已单独运行该工具链的证据。
+本记录不包含用户身份标识、设备码、token、实际数据库内容或备份。真实用户库的破坏性恢复/清空不作为发布测试。
 
-模板媒体服务仍没有真实生成或收费验证。OAuth登录和JWT audience成功不代表媒体账户有额度，也不代表受保护业务API权限通过。
+### 尚待完成的发布验证
+
+npm0.2.1发布命令已启动，但尚未收到五包成功回执。五包实际上传、公开registry元数据/SRI和真实在线安装smoke仍待确认，不能提前记为已发布或可在线安装。npmREADME已冻结在本次CI产物，不为文档状态重新修改tarball。
+
+crates.io、GitHub Releases、winget、Homebrew仍未发布或上架。模板媒体服务没有真实生成/收费测试；云登录成功不代表媒体额度或受保护业务API权限。MSRV1.89是源码声明，不声称本轮单独使用该最低工具链运行。
 
 ## 0.2.0 已发布的完整验收
 

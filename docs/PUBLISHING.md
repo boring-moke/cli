@@ -1,10 +1,14 @@
 # 发布记录与0.2.1准备
 
-## 0.2.1：正在准备，尚未发布
+## 0.2.1：四平台验收完成，等待npm发布回执
 
-当前源码版本0.2.1，MSRV为Rust1.89。新增全局根、配置覆盖、引导、云登录与SQLite维护的测试和真实联调尚待完成。公共文档和安装示例若标0.2.1，均为发布后的用法，不代表已上架。
+当前源码版本0.2.1，MSRV为Rust1.89。[CI48643095574](https://github.com/boring-moke/cli/actions/runs/48643095574) 对应 [3280797](https://github.com/boring-moke/cli/commit/3280797)，Windows/Linux/macOS arm64/macOS x64全部测试、release构建和打包成功。
 
-发布前必须重新验证CLI/MCP、非交互行为、云token audience隔离、数据库迁移/损坏保护、四平台构建与包排除；数据库、备份、真实.env和令牌不能打包。不得复用0.2.0通过记录冒充本次结果。0.2.0已上传tarball保持不变。
+Windows Rust165通过，三个Unix目标各173通过；npm Windows20通过1跳过，Unix各15通过6跳过。五tgz审计通过：主包7文件，原生包各5文件，架构/SHA-256/POSIX模式及.env/数据库排除正确。Windows CI产物离线安装后的配置层级、异cwd、动作输出、MCP、隔离认证状态和SQLite迁移/check smoke通过。
+
+真实用户Device Flow登录及两个resource往返刷新验签/audience验证成功，RT轮换持久化；SQLite实际用户库schema2、integrity ok。未执行真实logout、受保护业务API或媒体收费调用。
+
+**npm0.2.1发布命令已启动，但五包成功回执、公开registry SRI和真实在线安装验收尚待确认。** 安装示例仍是发布后的用法，不提前声明已上架。本次npmREADME和tgz已冻结，不修改已打出的产物。详细测试见完整源码docs/TESTING.md。
 
 ## 0.2.0：实际发布与验收记录
 

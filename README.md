@@ -1,8 +1,8 @@
 # BoringMokeCli
 
-Rust 原生创作工具，提供终端 CLI 与 MCP stdio。当前文档对应 **0.2.1 准备版，尚未发布**；npm 0.2.0 已完成五包发布、SRI 核对和真实在线安装验证。[源码](https://github.com/boring-moke/cli) · [npm](https://www.npmjs.com/package/boring-moke-cli)
+Rust 原生创作工具，提供终端 CLI 与 MCP stdio。当前文档对应 **0.2.1 发布候选：本地与四平台CI通过，npm发布及注册表安装验证待完成**；npm 0.2.0 已完成五包发布、SRI 核对和真实在线安装验证。[源码](https://github.com/boring-moke/cli) · [npm](https://www.npmjs.com/package/boring-moke-cli)
 
-0.2.1 新增首次运行引导、分层配置、第一方 Native Device Flow 登录与全局 SQLite 状态维护。这些新能力的测试和真实登录结果尚待验证，不能继承 0.2.0 的通过记录。
+0.2.1 新增首次运行引导、分层配置、第一方 Native Device Flow 登录与全局 SQLite 状态维护。本版已完成独立的四平台CI、产物审计和Windows离线安装验证，真实Device Flow登录与跨resource刷新通过；仍待npm0.2.1上传回执及在线安装验收。
 
 ## 安装与首次使用
 
@@ -43,7 +43,7 @@ bmcli db status --json
 bmcli db check --json
 ```
 
-Native 公共客户端没有 App Secret。公开 Logto 参数在全局文件，会话在 `dataRoot/bmcli.sqlite3`。两个 resource 各自验证 token audience，不能复用同一 access token。真实云登录与迁移测试仍待完成，见 [AUTH.md](docs/AUTH.md)、[DATABASE.md](docs/DATABASE.md)。
+Native 公共客户端没有 App Secret。公开 Logto 参数在全局文件，会话在 `dataRoot/bmcli.sqlite3`。两个 resource 各自验证 token audience，不能复用同一 access token。真实登录、资源刷新和CI中的SQLite迁移/check已通过；实际logout与受保护业务API未调用，见 [AUTH.md](docs/AUTH.md)、[DATABASE.md](docs/DATABASE.md)。
 
 ## AI 与 MCP
 
@@ -68,7 +68,7 @@ Native 公共客户端没有 App Secret。公开 Logto 参数在全局文件，�
 
 - [使用手册](docs/USAGE.md)、[命令规划](docs/COMMANDS.md)、[架构](docs/ARCHITECTURE.md)。
 - [分发](docs/DISTRIBUTION.md)、[发布记录](docs/PUBLISHING.md)。
-- 完整源码的 `docs/TESTING.md` 区分 0.2.1 待验证项目与 0.2.0 正式验收。
+- 完整源码的 `docs/TESTING.md` 记录0.2.1本地/CI证据及待完成的发布验证，并保留0.2.0正式验收。
 - crates.io、GitHub Releases、winget、Homebrew 尚未发布或上架。
 
 MIT OR Apache-2.0 双许可，见 [LICENSE-MIT](LICENSE-MIT)、[LICENSE-APACHE](LICENSE-APACHE) 和 [第三方范围](THIRD_PARTY_NOTICES.md)。媒体服务模板及模型未因工具安装而视为真实联调通过。

@@ -1,6 +1,6 @@
 # 0.2.1 云端登录
 
-本功能正在准备，0.2.1 尚未发布。公开 OIDC 发现信息已核对；本版真实云登录、刷新、撤销和会话持久化尚未完成联调，不能视为已通过。
+0.2.1本地与四平台CI已通过，npm发布及注册表安装验证待完成。用户本人真实Device Flow登录、.ai→.com→.ai刷新验签/audience和RT轮换持久化已通过；未执行真实logout撤销或受保护业务API调用，用户会话继续保留。
 
 ## Native 公共客户端
 
@@ -52,4 +52,4 @@ bmcli auth refresh --resource https://www.mokeaigc.com/mcp
 
 会话持久化位于 `dataRoot/bmcli.sqlite3`，与功能级 `--data-dir` 无关。数据库及其备份可能含敏感令牌，不能纳入 Git、npm 或发行包。状态和 JSON 输出不回传原始令牌。
 
-数据库检查、升级、备份和恢复见 [DATABASE.md](DATABASE.md)。配置层级见 [CONFIGURATION.md](CONFIGURATION.md)。真实测试结果另记于完整源码中的 `docs/TESTING.md`。
+数据库检查、升级、备份和恢复见 [DATABASE.md](DATABASE.md)。配置层级见 [CONFIGURATION.md](CONFIGURATION.md)。本次授权scope仅openid/profile/offline_access，不能将登录成功当作业务权限验证。完整证据见源码中的 `docs/TESTING.md`。
