@@ -651,7 +651,7 @@ mod tests {
         Ok((value, String::from_utf8(output).unwrap()))
     }
     fn write_config(file: &Path, data: &str) {
-        std::fs::write(file,format!("# keep this exact file\nBMCLI_API_KEY=DUMMY_EXISTING_KEY\nBMCLI_BASE_URL=https://api.example.test\nBMCLI_IMAGE_MODEL=gpt-image-2-c\nBMCLI_DATA_DIR={data}\n")).unwrap();
+        std::fs::write(file,format!("# keep this exact file\nBMCLI_API_KEY=DUMMY_EXISTING_KEY\nBMCLI_BASE_URL=https://api.example.test\nBMCLI_IMAGE_MODEL=gpt-image-2\nBMCLI_DATA_DIR={data}\n")).unwrap();
     }
     #[test]
     fn creates_selected_env_and_relative_data_with_no_key_or_network() {

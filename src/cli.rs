@@ -325,6 +325,47 @@ struct Manifest {
     concurrency: usize,
     fingerprint: String,
 }
+fn validate_manifest(manifest: &Manifest, id: &str) -> Result<()> {
+    if manifest.version != 2
+        || manifest.feature != "image-generator"
+        || manifest.request_id != id
+        || !["image", "edit", "video"].contains(&manifest.kind.as_str())
+        || manifest.jobs.is_empty()
+        || manifest.jobs.len() > 20
+        || (!manifest.batch && manifest.jobs.len() != 1)
+        || !(1..=3).contains(&manifest.concurrency)
+    {
+        bail!("Unsupported or damaged request manifest");
+    }
+    Ok(())
+}
+fn concrete_image_model(value: &str) -> Result<String> {
+    let model = config::model_name(value)?;
+    if model != value {
+        bail!("Saved image model must be an exact model identifier");
+    }
+    if model == crate::models::AUTO_IMAGE_MODEL {
+        bail!(
+            "Saved image model is unresolved; use a new request ID instead of changing an existing request"
+        );
+    }
+    Ok(model)
+}
+fn request_image_model(
+    configured: &str,
+    kind: &str,
+    dry_run: bool,
+    saved: Option<&str>,
+    discover: impl FnOnce() -> Result<String>,
+) -> Result<String> {
+    if kind == "video" || dry_run || configured != crate::models::AUTO_IMAGE_MODEL {
+        return Ok(configured.to_owned());
+    }
+    if let Some(model) = saved {
+        return concrete_image_model(model);
+    }
+    concrete_image_model(&discover()?)
+}
 fn sha(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
@@ -978,27 +1019,30 @@ fn execute(cli: Cli, cancel: Arc<AtomicBool>, active_id: &mut Option<String>) ->
                 .map_err(invalid)?,
             )
             .map_err(invalid)?;
-            if manifest.version != 2
-                || manifest.feature != "image-generator"
-                || manifest.request_id != a.id
-                || manifest.jobs.is_empty()
-                || manifest.jobs.len() > 20
-                || !(1..=3).contains(&manifest.concurrency)
-            {
-                return Err(invalid("Unsupported or damaged request manifest"));
-            }
-            let settings = config::inspect_for_operation(
+            validate_manifest(&manifest, &a.id).map_err(invalid)?;
+            let mut settings = config::inspect_for_operation(
                 &cwd,
                 cli.env_file.as_deref(),
                 Some(manifest_scope(&manifest)),
             )
             .map_err(runtime)?;
-            if manifest.base_url != settings.base_url
-                || manifest.image_model != settings.image_model
-            {
+            if manifest.base_url != settings.base_url {
                 return Err(invalid(
                     "Restore the original endpoint and image model before resuming",
                 ));
+            }
+            if manifest.kind != "video" {
+                if settings.image_model != crate::models::AUTO_IMAGE_MODEL
+                    && manifest.image_model != settings.image_model
+                {
+                    return Err(invalid("Restore the original image model before resuming"));
+                }
+                settings.image_model =
+                    if a.wait.dry_run && manifest.image_model == crate::models::AUTO_IMAGE_MODEL {
+                        manifest.image_model.clone()
+                    } else {
+                        concrete_image_model(&manifest.image_model).map_err(invalid)?
+                    };
             }
             manifest.jobs = manifest
                 .jobs
@@ -1029,9 +1073,18 @@ fn execute(cli: Cli, cancel: Arc<AtomicBool>, active_id: &mut Option<String>) ->
                     "Reference material changed; restore the original file before resuming",
                 ));
             }
-            run_manifest(manifest, a.wait, &settings, &data, cancel, false)
+            run_manifest(
+                manifest,
+                a.wait,
+                &settings,
+                &data,
+                cancel,
+                false,
+                cli.env_file.is_some(),
+            )
         }
         op => {
+            let mut settings = settings;
             let t = task(op, &cwd, &settings.image_model).map_err(invalid)?;
             let id = t
                 .options
@@ -1050,6 +1103,39 @@ fn execute(cli: Cli, cancel: Arc<AtomicBool>, active_id: &mut Option<String>) ->
                     data.join(manifest_task_scope(t.kind, t.batch))
                         .join("outputs")
                 });
+            let saved_path = data.join("requests").join(format!("{id}.json"));
+            let saved = if settings.image_model == crate::models::AUTO_IMAGE_MODEL
+                && t.kind != "video"
+                && !t.options.wait.dry_run
+                && saved_path.exists()
+            {
+                let saved: Manifest = serde_json::from_value(
+                    read_json(&saved_path, 4 * 1024 * 1024).map_err(invalid)?,
+                )
+                .map_err(invalid)?;
+                validate_manifest(&saved, &id).map_err(invalid)?;
+                if saved.base_url != settings.base_url {
+                    return Err(invalid(
+                        "Restore the original endpoint before reusing a request ID",
+                    ));
+                }
+                concrete_image_model(&saved.image_model).map_err(invalid)?;
+                Some(saved)
+            } else {
+                None
+            };
+            let resolved = request_image_model(
+                &settings.image_model,
+                t.kind,
+                t.options.wait.dry_run,
+                saved.as_ref().map(|manifest| manifest.image_model.as_str()),
+                || {
+                    service(&settings, &data, &output, &t.options.wait, cancel.clone())?
+                        .resolve_image_model()
+                },
+            )
+            .map_err(runtime)?;
+            settings.image_model = resolved;
             let spec = json!({"feature":"image-generator","kind":t.kind,"batch":t.batch,"jobs":t.jobs,"sources":sources,"base_url":settings.base_url,"image_model":settings.image_model,"output_dir":output});
             let manifest = Manifest {
                 version: 2,
@@ -1069,7 +1155,15 @@ fn execute(cli: Cli, cancel: Arc<AtomicBool>, active_id: &mut Option<String>) ->
                 concurrency: t.concurrency,
                 fingerprint: sha(&serde_json::to_vec(&spec).map_err(runtime)?),
             };
-            run_manifest(manifest, t.options.wait, &settings, &data, cancel, true)
+            run_manifest(
+                manifest,
+                t.options.wait,
+                &settings,
+                &data,
+                cancel,
+                true,
+                cli.env_file.is_some(),
+            )
         }
     }
 }
@@ -1080,6 +1174,7 @@ fn run_manifest(
     data: &Path,
     cancel: Arc<AtomicBool>,
     new: bool,
+    explicit_env_file: bool,
 ) -> AppResult<Value> {
     if wait.dry_run {
         return Ok(
@@ -1096,12 +1191,16 @@ fn run_manifest(
     } else {
         manifest
     };
+    let env_argument = if explicit_env_file {
+        format!(" --env-file \"{}\"", settings.env_file.display())
+    } else {
+        String::new()
+    };
     eprintln!(
-        "Request {}: running. Resume: bmcli ig resume {} --data-dir \"{}\" --env-file \"{}\"",
+        "Request {}: running. Resume: bmcli ig resume {} --data-dir \"{}\"{env_argument}",
         manifest.request_id,
         manifest.request_id,
         data.display(),
-        settings.env_file.display()
     );
     let mut result = if manifest.batch {
         s.batch(
@@ -1352,5 +1451,64 @@ where
             }
             if interrupted { 130 } else { error.exit }
         }
+    }
+}
+
+#[cfg(test)]
+mod model_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn fresh_image_and_edit_resolve_exactly_once() {
+        for kind in ["image", "edit"] {
+            let calls = Cell::new(0);
+            let model = request_image_model("auto", kind, false, None, || {
+                calls.set(calls.get() + 1);
+                Ok("gpt-image-2.6-sunburst".into())
+            })
+            .unwrap();
+            assert_eq!(model, "gpt-image-2.6-sunburst");
+            assert_eq!(calls.get(), 1);
+        }
+    }
+
+    #[test]
+    fn dry_runs_saved_models_explicit_models_and_videos_never_discover() {
+        for (configured, kind, dry_run, saved, expected) in [
+            ("auto", "image", true, None, "auto"),
+            ("auto", "edit", true, None, "auto"),
+            ("auto", "image", false, Some("gpt-image-2"), "gpt-image-2"),
+            (
+                "auto",
+                "edit",
+                false,
+                Some("gpt-image-2.5"),
+                "gpt-image-2.5",
+            ),
+            ("gpt-image-2", "image", false, None, "gpt-image-2"),
+            ("auto", "video", false, None, "auto"),
+        ] {
+            assert_eq!(
+                request_image_model(configured, kind, dry_run, saved, || panic!(
+                    "model discovery must not run"
+                ))
+                .unwrap(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn an_unresolved_or_invalid_saved_model_cannot_be_selected_again() {
+        for saved in ["auto", "", "invalid\nmodel", " gpt-image-2"] {
+            assert!(
+                request_image_model("auto", "image", false, Some(saved), || panic!(
+                    "saved request must not be rediscovered"
+                ))
+                .is_err()
+            );
+        }
+        assert!(request_image_model("auto", "image", false, None, || Ok("auto".into())).is_err());
     }
 }

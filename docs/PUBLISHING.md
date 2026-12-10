@@ -1,5 +1,13 @@
 # 发布与验收记录
 
+## 0.2.2：发布候选
+
+默认auto从服务实际模型列表选择最新GPT Image数字版本，具体型号写入任务记录，同ID恢复保持型号；HTTP404增加安全诊断。已有显式模型不自动改动，旧gpt-image-2-c用户需采用auto时手动修改。
+
+0.2.2 本地 Windows Rust 189 项通过（134 模块、44 CLI、11 MCP），npm 20 通过、1 跳过，fmt、Clippy 与 release 构建通过。自动模型实现此前已通过隔离 npm 安装 smoke、一次已授权的 Dragon PNG 生成，以及阻断网络后的缓存恢复；本轮没有新增收费调用。
+
+0.2.2的新多平台CI、五包发布及真实注册表安装尚未完成。以下0.2.1/0.2.0记录保留原始版本与CI事实，不作为0.2.2发布通过证据。
+
 ## 0.2.1：五包发布与注册表安装验收通过
 
 当前源码版本0.2.1，MSRV为Rust1.89。[CI48643095574](https://github.com/boring-moke/cli/actions/runs/48643095574) 对应 [3280797](https://github.com/boring-moke/cli/commit/3280797)，Windows/Linux/macOS arm64/macOS x64全部测试、release构建和打包成功。

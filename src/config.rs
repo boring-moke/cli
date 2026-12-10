@@ -10,8 +10,8 @@ use std::time::Duration;
 use url::Url;
 
 pub const DEFAULT_BASE_URL: &str = "https://api.ccimz.com";
-pub const DEFAULT_TEMPLATE: &str = "BMCLI_API_KEY=\nBMCLI_BASE_URL=https://api.ccimz.com\nBMCLI_IMAGE_MODEL=gpt-image-2-c\nBMCLI_DATA_DIR=\n";
-const DEFAULT_MODEL: &str = "gpt-image-2-c";
+pub const DEFAULT_TEMPLATE: &str = "BMCLI_API_KEY=\nBMCLI_BASE_URL=https://api.ccimz.com\nBMCLI_IMAGE_MODEL=auto\nBMCLI_DATA_DIR=\n";
+const DEFAULT_MODEL: &str = crate::models::AUTO_IMAGE_MODEL;
 const DEFAULT_DATA_DIR: &str = ".bmcli-data";
 const MAX_DOTENV_BYTES: u64 = 64 * 1024;
 pub const MAX_API_KEY_BYTES: usize = 4096;
@@ -91,7 +91,7 @@ pub fn normalize_base_url(value: &str) -> Result<String> {
     }
     Ok(url.origin().ascii_serialization())
 }
-fn model_name(value: &str) -> Result<String> {
+pub(crate) fn model_name(value: &str) -> Result<String> {
     let value = value.trim();
     if value.is_empty()
         || value.len() > 128
@@ -806,7 +806,7 @@ mod tests {
     #[test]
     fn bom_crlf_quotes_comments_and_spaces_are_supported() {
         let dir = fixture(
-            "\u{feff} # comment\r\n\r\n BMCLI_API_KEY = 'DUMMY#KEY' # comment\r\nBMCLI_BASE_URL = \"https://api.example.test/v1\"\r\nBMCLI_IMAGE_MODEL = gpt-image-2-c  # comment\r\nBMCLI_DATA_DIR = 'folder with spaces'\r\n",
+            "\u{feff} # comment\r\n\r\n BMCLI_API_KEY = 'DUMMY#KEY' # comment\r\nBMCLI_BASE_URL = \"https://api.example.test/v1\"\r\nBMCLI_IMAGE_MODEL = gpt-image-2  # comment\r\nBMCLI_DATA_DIR = 'folder with spaces'\r\n",
         );
         let s = inspect(dir.path(), Some(Path::new(".env"))).unwrap();
         assert_eq!(s.api_key().unwrap(), "DUMMY#KEY");

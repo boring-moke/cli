@@ -1,6 +1,6 @@
 {
   "name": "boring-moke-cli",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "BoringMokeCli native creative tools: image generation, editing and video workflows",
   "license": "MIT OR Apache-2.0",
   "repository": {
@@ -29,10 +29,10 @@
     "LICENSE-APACHE"
   ],
   "optionalDependencies": {
-    "boring-moke-cli-win32-x64": "0.2.1",
-    "boring-moke-cli-linux-x64-gnu": "0.2.1",
-    "boring-moke-cli-darwin-arm64": "0.2.1",
-    "boring-moke-cli-darwin-x64": "0.2.1"
+    "boring-moke-cli-win32-x64": "0.2.2",
+    "boring-moke-cli-linux-x64-gnu": "0.2.2",
+    "boring-moke-cli-darwin-arm64": "0.2.2",
+    "boring-moke-cli-darwin-x64": "0.2.2"
   },
   "keywords": [
     "cli",

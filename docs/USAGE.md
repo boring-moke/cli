@@ -1,6 +1,4 @@
-# BoringMokeCli 0.2.1 使用手册
-
-**0.2.1本地及四平台CI通过，npm五包发布、注册表核对和真实在线安装验收均已通过。** 0.2.0的正式发布记录单独保留。
+# BoringMokeCli 0.2.2 使用手册
 
 ## 1. 入口与安装
 
@@ -12,11 +10,11 @@
 .\bmcli.exe ig generate --help
 ```
 
-npm0.2.1已正式发布，latest为0.2.1；主包和四个平台包的注册表核对、在线安装与CLI/MCP smoke通过。crates.io尚未发布。源码构建需Rust1.89+，预编译程序运行无需Rust。完整安装及平台范围见 [DISTRIBUTION.md](DISTRIBUTION.md)。
+固定版本用法：`npm install -g boring-moke-cli@0.2.2 --include=optional`。当前发布状态见 [README](../README.md)。crates.io尚未发布。源码构建需Rust1.89+，预编译程序运行无需Rust。完整安装及平台范围见 [DISTRIBUTION.md](DISTRIBUTION.md)。
 
 ## 2. 首次引导与配置层级
 
-本文为 **0.2.1正式版，本地与四平台CI及注册表安装验收已通过**。TTY 终端执行 `bmcli` 或 `bmcli ig` 且无动作时，配置或数据缺失会启动引导；也可显式 `bmcli setup` 或 `bmcli ig config setup`。已有配置不覆盖。
+TTY 终端执行 `bmcli` 或 `bmcli ig` 且无动作时，配置或数据缺失会启动引导；也可显式 `bmcli setup` 或 `bmcli ig config setup`。已有配置不覆盖。
 
 非 TTY、JSON、MCP、帮助、版本和 dry-run 不自动交互。缺配置时返回可操作信息与 `nextCommand`。自动化可明确指定两根：
 
@@ -46,7 +44,7 @@ BMCLI_LOGTO_RESOURCE="https://www.mokeaigc.ai/mcp https://www.mokeaigc.com/mcp"
 ```dotenv
 BMCLI_BASE_URL=https://api.ccimz.com
 BMCLI_API_KEY=
-BMCLI_IMAGE_MODEL=gpt-image-2-c
+BMCLI_IMAGE_MODEL=auto
 BMCLI_DATA_DIR=
 ```
 
@@ -67,7 +65,7 @@ set-key 隐藏输入，缺失文件创建模板，已有文件只修改 Key。�
 bmcli --env-file D:\projects\BoringMokeCli\.env ig generate --prompt "一只猫" --dry-run --json
 ```
 
-配置与数据实际文件不发布，只发布无秘密模板。dotenv 最大64KiB，支持 BOM、CRLF、注释、单双引号；未知/重复字段与非法格式报错，不做变量展开。模板服务和模型本轮未真实联调。完整布局见 [CONFIGURATION.md](CONFIGURATION.md)。
+配置与数据实际文件不发布，只发布无秘密模板。dotenv 最大64KiB，支持 BOM、CRLF、注释、单双引号；未知/重复字段与非法格式报错，不做变量展开。本次验证范围见完整源码中的 `docs/TESTING.md`。完整布局见 [CONFIGURATION.md](CONFIGURATION.md)。
 
 ## 2.1 云端登录与数据库
 
@@ -82,7 +80,7 @@ bmcli db check --json
 
 Native Device Flow 没有 App Secret，默认请求两个 resource 并先取得首个 resource token；切换资源时 `auth refresh --resource URL`，每个 token audience 分别验证。默认退出尝试远端撤销，失败不声称远端已退出。`--local-only` 仅清本地会话。
 
-会话在 `dataRoot/bmcli.sqlite3`，不受功能 DATA_DIR 或 `--data-dir` 影响。数据库提供 migrate、backup、repair、restore、clear --force，升级前备份、事务和未来版本保护，不以清空假称修复。真实登录、资源刷新及CI中的SQLite迁移/check已通过；真实logout与受保护业务API未执行。详见 [AUTH.md](AUTH.md)、[DATABASE.md](DATABASE.md)。
+会话在 `dataRoot/bmcli.sqlite3`，不受功能 DATA_DIR 或 `--data-dir` 影响。数据库提供 migrate、backup、repair、restore、clear --force，升级前备份、事务和未来版本保护，不以清空假称修复。登录与数据库历史验证不作为本版CI证据；真实logout与受保护业务API未执行。详见 [AUTH.md](AUTH.md)、[DATABASE.md](DATABASE.md)。
 
 ## 3. 命令和共用选项
 
@@ -123,7 +121,7 @@ bmcli ig edit --image .\assets\person.png --prompt "保留人物，把背景改�
 bmcli ig edit --image .\assets\scene.png --image .\assets\palette.jpg --mask .\assets\mask.png --prompt "按第二张参考图调整透明区域的配色" --json
 ```
 
-`--n` 默认 1，范围 1–10。`--quality` 为 `auto|low|medium|high`，默认 `auto`；生成的 `--format` 为 `png|jpeg|webp`，默认 `png`。编辑不接受 `--format`。图片模型取自 `.env` 的 `BMCLI_IMAGE_MODEL`。
+`--n` 默认 1，范围 1–10。`--quality` 为 `auto|low|medium|high`，默认 `auto`；生成的 `--format` 为 `png|jpeg|webp`，默认 `png`。编辑不接受 `--format`。`BMCLI_IMAGE_MODEL=auto` 从服务列表选择最新 GPT Image 数字版本，并固定到本次请求；填具体名称可固定型号。恢复沿用原请求型号，dry-run 保持离线。
 
 `--size` 默认 `auto`；自定义宽高须为 16 的倍数，最大边 3840，比例不超过 3:1，总像素 655360–8294400。模型实际支持和返回尺寸由服务决定。
 
@@ -167,7 +165,7 @@ bmcli ig video-batch --file .\examples\videos.json --concurrency 2 --request-id 
 单任务成功结果主要形状：
 
 ```json
-{"request_id":"cafe-001","status":"completed","model":"gpt-image-2-c","artifacts":[{"index":1,"path":"D:\\results\\cafe-001\\1.png","sha256":"<sha256>"}]}
+{"request_id":"cafe-001","status":"completed","model":"gpt-image-2","artifacts":[{"index":1,"path":"D:\\results\\cafe-001\\1.png","sha256":"<sha256>"}]}
 ```
 
 服务返回 URL 时可能附 `url`。下载失败有 `download_error`；没有有效 `path` 就不能声称已保存。批次返回 `status`、`succeeded`、`failed` 和带 `index` 的 `results`。失败结果包含 `error.code` 与 `error.message`。
@@ -201,7 +199,7 @@ Ctrl+C 请求停止本地等待；同步 HTTP 可能要等响应或请求超时�
 
 ## 8. 诊断、目录和排错
 
-`doctor` 检查本地设置，`doctor --check-api` 额外执行只读 `GET /v1/models`。模型列表成功不证明生成权限、额度或视频效果。本轮没有新服务密钥，不执行真实网络验证。
+`doctor` 检查本地设置，`doctor --check-api` 额外执行只读 `GET /v1/models`，返回 `api.model_selection`、`api.image_model`、`api.resolved_image_model` 与 `api.image_model_listed`。模型列表成功不证明生成权限、额度或视频效果。
 
 默认媒体数据为 `dataRoot/image-generator/`，共享 requests/jobs/batches/locks，动作输出分别保存到 <operation>/outputs；全局SQLite为dataRoot/bmcli.sqlite3。日志可能含提示词、文件路径、临时 URL 或 Base64 响应，按项目数据管理；`.env` 包含本机秘密，不能发布。
 
@@ -211,6 +209,7 @@ Ctrl+C 请求停止本地等待；同步 HTTP 可能要等响应或请求超时�
 | 找不到配置 | 通过 `config show --json` 查看用户配置路径；项目文件显式用 `--env-file` |
 | config init 拒绝 | 文件已存在；用 `config set-key` 更新 Key，或显式选择新文件 |
 | HTTP 401 / 模型拒绝 | 核对同一服务的密钥、模型权限与参数 |
+| HTTP 404 | 核对报错中的请求路径与模型；用 `doctor --check-api --json` 检查名称。模型或接口发生变化后，先核对原任务状态，再决定是否创建新任务 |
 | 限流 | 降低并发并检查其他进程 |
 | ID 参数冲突 | 恢复原任务，或为新创作使用新 ID |
 | 提交结果未知 | 先核对服务控制台，不自动重提 |

@@ -1,5 +1,6 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -41,7 +42,7 @@ impl Fixture {
         fixture
     }
     fn set_key(&self, key: &str) {
-        self.write(".env", format!("BMCLI_BASE_URL=https://api.example.test\nBMCLI_API_KEY={key}\nBMCLI_IMAGE_MODEL=gpt-image-2-c\nBMCLI_DATA_DIR=data\n"));
+        self.write(".env", format!("BMCLI_BASE_URL=https://api.example.test\nBMCLI_API_KEY={key}\nBMCLI_IMAGE_MODEL=gpt-image-2\nBMCLI_DATA_DIR=data\n"));
     }
     fn config_home(&self) -> PathBuf {
         // macOS temp paths may use /var while child current_dir() reports
@@ -739,6 +740,7 @@ fn set_key_stdin_creates_default_user_file_and_never_echoes_the_secret() {
     let settings = boring_moke_cli::config::inspect(&f.path(""), Some(Path::new(".env"))).unwrap();
     assert_eq!(settings.api_key().unwrap(), secret);
     assert_eq!(settings.base_url, "https://api.ccimz.com");
+    assert_eq!(settings.image_model, "auto");
     assert!(!f.path("data").exists());
 }
 
@@ -852,7 +854,7 @@ fn process_environment_cannot_override_the_selected_dotenv_configuration() {
     success(&result);
     let value = result.value();
     assert_eq!(value["base_url"], "https://api.example.test");
-    assert_eq!(value["image_model"], "gpt-image-2-c");
+    assert_eq!(value["image_model"], "gpt-image-2");
     assert_eq!(value["key_source"], "missing");
     assert_eq!(value["key_configured"], false);
     assert_eq!(
@@ -886,7 +888,7 @@ fn missing_default_dotenv_does_not_fall_back_to_process_environment() {
 #[test]
 fn explicit_env_file_is_selected_from_another_cwd_and_data_is_relative_to_that_file() {
     let f = Fixture::new();
-    f.write("profile/selected.env", "BMCLI_BASE_URL=https://selected.example.test\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=gpt-image-2-c\nBMCLI_DATA_DIR=selected-data\n");
+    f.write("profile/selected.env", "BMCLI_BASE_URL=https://selected.example.test\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=gpt-image-2\nBMCLI_DATA_DIR=selected-data\n");
     fs::create_dir_all(f.path("unrelated-cwd")).unwrap();
     let selected = f.path("profile/selected.env");
     let result = response(
@@ -963,6 +965,171 @@ fn persisted_edit(f: &Fixture, id: &str) -> Value {
     manifest
 }
 
+fn save_failed_image_request(f: &Fixture, manifest: &Value, key: &str) {
+    assert_eq!(manifest["kind"], "image");
+    assert_eq!(manifest["batch"], false);
+    let id = manifest["request_id"].as_str().unwrap();
+    f.write(&format!("data/requests/{id}.json"), manifest.to_string());
+    let fingerprint = json!({
+        "kind":"image", "input":manifest["jobs"][0], "image_model":manifest["image_model"],
+        "endpoint":manifest["base_url"],
+        "credential":hex::encode(Sha256::digest(key.as_bytes()))
+    });
+    f.write(
+        &format!("data/jobs/{id}.json"),
+        json!({
+            "state":"failed", "error":"OFFLINE_CACHED_FAILURE",
+            "fingerprint":hex::encode(Sha256::digest(serde_json::to_vec(&fingerprint).unwrap()))
+        })
+        .to_string(),
+    );
+}
+
+fn cached_failure(result: &Response) {
+    assert_eq!(result.code, 1, "{}\n{}", result.stdout, result.stderr);
+    assert_eq!(result.value()["error"]["message"], "OFFLINE_CACHED_FAILURE");
+}
+
+fn printed_resume(result: &Response) -> &str {
+    result
+        .stderr
+        .lines()
+        .find_map(|line| line.split_once("Resume: ").map(|(_, command)| command))
+        .expect("a real saved request must print its resume command")
+}
+
+#[test]
+fn implicit_resume_hint_keeps_secondary_endpoint_and_key_inheritance() {
+    let f = Fixture::new();
+    f.set_key("PRIMARY_DUMMY_KEY");
+    let secondary_key = "SECONDARY_DUMMY_KEY";
+    f.write("generate/.env", format!("BMCLI_BASE_URL=https://secondary.example.test\nBMCLI_API_KEY={secondary_key}\nBMCLI_IMAGE_MODEL=gpt-image-2\n"));
+    let preview = f.run(&[
+        "ig",
+        "generate",
+        "--prompt",
+        "cat",
+        "--request-id",
+        "scoped-hint",
+        "--dry-run",
+        "--json",
+    ]);
+    success(&preview);
+    let manifest = preview.value()["manifest"].clone();
+    assert_eq!(manifest["base_url"], "https://secondary.example.test");
+    save_failed_image_request(&f, &manifest, secondary_key);
+
+    let started = f.run(&[
+        "ig",
+        "generate",
+        "--prompt",
+        "cat",
+        "--request-id",
+        "scoped-hint",
+        "--timeout",
+        "1",
+        "--json",
+    ]);
+    cached_failure(&started);
+    let data_argument = printed_resume(&started)
+        .strip_prefix("bmcli ig resume scoped-hint --data-dir \"")
+        .unwrap()
+        .strip_suffix('"')
+        .unwrap();
+    assert_eq!(Path::new(data_argument), f.path("data"));
+    assert!(!printed_resume(&started).contains("--env-file"));
+
+    // Run the arguments printed above directly, without a shell. Reaching the
+    // cached error proves the secondary endpoint and credential were preserved.
+    let resumed = f.run(&[
+        "ig",
+        "resume",
+        "scoped-hint",
+        "--data-dir",
+        data_argument,
+        "--timeout",
+        "1",
+        "--json",
+    ]);
+    cached_failure(&resumed);
+    assert_eq!(printed_resume(&resumed), printed_resume(&started));
+    for result in [&started, &resumed] {
+        for key in ["PRIMARY_DUMMY_KEY", secondary_key] {
+            assert!(!result.stdout.contains(key));
+            assert!(!result.stderr.contains(key));
+        }
+    }
+}
+
+#[test]
+fn explicit_resume_hint_preserves_the_selected_absolute_env_path() {
+    let f = Fixture::new();
+    f.set_key("PRIMARY_DUMMY_KEY");
+    f.write(
+        "generate/.env",
+        "BMCLI_BASE_URL=https://ignored.example.test\nBMCLI_API_KEY=IGNORED_DUMMY_KEY\n",
+    );
+    let key = "SELECTED_DUMMY_KEY";
+    f.write("selected.env", format!("BMCLI_BASE_URL=https://selected.example.test\nBMCLI_API_KEY={key}\nBMCLI_IMAGE_MODEL=gpt-image-2\nBMCLI_DATA_DIR=data\n"));
+    let preview = f.run(&[
+        "ig",
+        "generate",
+        "--prompt",
+        "cat",
+        "--request-id",
+        "explicit-hint",
+        "--env-file",
+        "selected.env",
+        "--dry-run",
+        "--json",
+    ]);
+    success(&preview);
+    let manifest = preview.value()["manifest"].clone();
+    assert_eq!(manifest["base_url"], "https://selected.example.test");
+    save_failed_image_request(&f, &manifest, key);
+
+    let started = f.run(&[
+        "ig",
+        "generate",
+        "--prompt",
+        "cat",
+        "--request-id",
+        "explicit-hint",
+        "--env-file",
+        "selected.env",
+        "--timeout",
+        "1",
+        "--json",
+    ]);
+    cached_failure(&started);
+    let arguments = printed_resume(&started)
+        .strip_prefix("bmcli ig resume explicit-hint --data-dir \"")
+        .unwrap();
+    let (data_argument, selected_argument) = arguments.split_once("\" --env-file \"").unwrap();
+    let selected_argument = selected_argument.strip_suffix('"').unwrap();
+    assert_eq!(Path::new(data_argument), f.path("data"));
+    assert_eq!(Path::new(selected_argument), f.path("selected.env"));
+    assert!(Path::new(selected_argument).is_absolute());
+    let resumed = f.run(&[
+        "ig",
+        "resume",
+        "explicit-hint",
+        "--data-dir",
+        data_argument,
+        "--env-file",
+        selected_argument,
+        "--timeout",
+        "1",
+        "--json",
+    ]);
+    cached_failure(&resumed);
+    assert_eq!(printed_resume(&resumed), printed_resume(&started));
+    for result in [&started, &resumed] {
+        assert!(!result.stdout.contains(key));
+        assert!(!result.stderr.contains(key));
+    }
+}
+
 #[test]
 fn a_saved_unsubmitted_manifest_resumes_dry_run_without_credentials_or_new_records() {
     let f = Fixture::new();
@@ -974,6 +1141,158 @@ fn a_saved_unsubmitted_manifest_resumes_dry_run_without_credentials_or_new_recor
     let stored = fs::read_to_string(f.path("data/requests/saved.json")).unwrap();
     assert!(!stored.contains("api_key"));
     assert!(!stored.contains("apiKey"));
+}
+
+#[test]
+fn automatic_image_selection_dry_runs_stay_offline_and_unsaved() {
+    let f = Fixture::new();
+    f.write(".env", "BMCLI_BASE_URL=https://api.example.test\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=auto\nBMCLI_DATA_DIR=data\n");
+    f.image("source.png");
+    f.write("jobs.json", r#"[{"prompt":"cat"},{"prompt":"dog"}]"#);
+    for args in [
+        vec!["ig", "generate", "--prompt", "cat", "--dry-run", "--json"],
+        vec![
+            "ig",
+            "edit",
+            "--prompt",
+            "blue",
+            "--image",
+            "source.png",
+            "--dry-run",
+            "--json",
+        ],
+        vec!["ig", "batch", "--file", "jobs.json", "--dry-run", "--json"],
+        vec![
+            "ig",
+            "video",
+            "--prompt",
+            "move",
+            "--model",
+            "veo",
+            "--dry-run",
+            "--json",
+        ],
+    ] {
+        let result = f.run(&args);
+        success(&result);
+        assert_eq!(result.value()["manifest"]["image_model"], "auto");
+        assert!(!f.path("data").exists());
+    }
+}
+
+#[test]
+fn automatic_resume_uses_the_saved_concrete_model_without_credentials_or_discovery() {
+    let f = Fixture::new();
+    let manifest = persisted_edit(&f, "pinned");
+    f.write(".env", "BMCLI_BASE_URL=https://api.example.test\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=auto\nBMCLI_DATA_DIR=data\n");
+    let resumed = f.run(&["ig", "resume", "pinned", "--dry-run", "--json"]);
+    success(&resumed);
+    assert_eq!(resumed.value()["manifest"], manifest);
+    assert_eq!(resumed.value()["manifest"]["image_model"], "gpt-image-2");
+    assert!(!f.path("data/jobs").exists());
+
+    let mut changed = manifest.clone();
+    changed["base_url"] = "https://different.example.test".into();
+    f.write("data/requests/pinned.json", changed.to_string());
+    invalid(&f.run(&["ig", "resume", "pinned", "--dry-run", "--json"]));
+
+    changed = manifest;
+    changed["image_model"] = "auto".into();
+    f.write("data/requests/pinned.json", changed.to_string());
+    let real = f.run(&["ig", "resume", "pinned", "--json"]);
+    invalid(&real);
+    assert!(
+        real.value()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("unresolved")
+    );
+    assert!(!f.path("data/jobs").exists());
+}
+
+#[test]
+fn repeating_an_explicit_id_under_auto_uses_the_original_manifest_and_job_without_http() {
+    let f = Fixture::new();
+    let key = "DUMMY_AUTOMODEL_KEY";
+    f.set_key(key);
+    let preview = f.run(&[
+        "ig",
+        "generate",
+        "--prompt",
+        "cat",
+        "--request-id",
+        "same-auto-id",
+        "--dry-run",
+        "--json",
+    ]);
+    success(&preview);
+    let manifest = preview.value()["manifest"].clone();
+    f.write("data/requests/same-auto-id.json", manifest.to_string());
+    let fingerprint = json!({
+        "kind":"image", "input":manifest["jobs"][0], "image_model":"gpt-image-2",
+        "endpoint":"https://api.example.test",
+        "credential":hex::encode(Sha256::digest(key.as_bytes()))
+    });
+    f.write(
+        "data/jobs/same-auto-id.json",
+        json!({
+            "state":"failed", "error":"OFFLINE_EXISTING_REQUEST",
+            "fingerprint":hex::encode(Sha256::digest(serde_json::to_vec(&fingerprint).unwrap()))
+        })
+        .to_string(),
+    );
+    f.write(".env", format!("BMCLI_BASE_URL=https://api.example.test\nBMCLI_API_KEY={key}\nBMCLI_IMAGE_MODEL=auto\nBMCLI_DATA_DIR=data\n"));
+    let repeated = f.run(&[
+        "ig",
+        "generate",
+        "--prompt",
+        "cat",
+        "--request-id",
+        "same-auto-id",
+        "--timeout",
+        "1",
+        "--json",
+    ]);
+    assert_eq!(repeated.code, 1);
+    assert_eq!(
+        repeated.value()["error"]["message"],
+        "OFFLINE_EXISTING_REQUEST"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(
+            &fs::read_to_string(f.path("data/requests/same-auto-id.json")).unwrap()
+        )
+        .unwrap(),
+        manifest
+    );
+    assert!(!repeated.stdout.contains(key));
+    assert!(!repeated.stderr.contains(key));
+}
+
+#[test]
+fn automatic_default_does_not_change_saved_video_model_or_require_discovery() {
+    let f = Fixture::new();
+    let preview = f.run(&[
+        "ig",
+        "video",
+        "--prompt",
+        "move",
+        "--model",
+        "veo",
+        "--request-id",
+        "old-video",
+        "--dry-run",
+        "--json",
+    ]);
+    success(&preview);
+    let manifest = preview.value()["manifest"].clone();
+    f.write("data/requests/old-video.json", manifest.to_string());
+    f.write(".env", "BMCLI_BASE_URL=https://api.example.test\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=auto\nBMCLI_DATA_DIR=data\n");
+    let resumed = f.run(&["ig", "resume", "old-video", "--dry-run", "--json"]);
+    success(&resumed);
+    assert_eq!(resumed.value()["manifest"], manifest);
+    assert_eq!(resumed.value()["manifest"]["jobs"][0]["model"], "veo");
+    assert!(!f.path("data/jobs").exists());
 }
 
 #[test]

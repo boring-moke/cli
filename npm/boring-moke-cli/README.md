@@ -2,14 +2,14 @@
 
 Rust 原生创作工具的 npm 启动器，支持终端 CLI 和 MCP stdio。[源码与完整文档](https://github.com/boring-moke/cli) · [npm 包](https://www.npmjs.com/package/boring-moke-cli)
 
-0.2.1 提供首次运行引导、功能与动作配置覆盖、Native Device Flow云登录和全局SQLite会话维护。
+0.2.2 提供自动选择最新 GPT Image 数字版本、固定请求型号恢复和 HTTP 404 诊断，并保留首次引导、分层配置、Native Device Flow和SQLite维护。
 
 ## 安装和引导
 
 需要 Node.js 22+：
 
 ```sh
-npm install -g boring-moke-cli@0.2.1 --include=optional
+npm install -g boring-moke-cli@0.2.2 --include=optional
 bmcli
 ```
 
@@ -26,6 +26,10 @@ bmcli ig generate --prompt "海边的猫" --dry-run --json
 ```
 
 功能文件 `envRoot/image-generator/.env` 支持 Key、地址、模型与可空的数据目录。动作文件 `envRoot/image-generator/<operation>/.env` 只覆盖前三项，不允许数据目录。Key 隐藏输入，也可用 `config set-key --stdin` 从安全宿主单行写入，不进 argv 或 JSON。
+
+默认 `BMCLI_IMAGE_MODEL=auto` 在新图片/编辑/图片批次提交前读取服务模型列表，选定具体名称并保存；批次共用该名称。恢复原ID沿用保存型号，不查询最新列表；dry-run不联网，视频仍显式指定model。
+
+已有 `.env` 若明确固定 `gpt-image-2-c`，启用自动模式需手动改为 `BMCLI_IMAGE_MODEL=auto`。已有自定义型号保持原样，不会自动迁移。HTTP 404可用 `bmcli ig doctor --check-api --json` 核对配置与模型列表；不要盲目换ID重提。
 
 显式 `--env-file PATH` 保持独立单文件模式，不合并层级。已有真实配置不自动迁移，后续使用自定义文件继续传路径。实际配置、数据库、备份和媒体日志不进入 npm 包。
 
@@ -50,7 +54,7 @@ Native Device Flow 使用公开 Client ID，无 App Secret。会话在全局 `da
   "mcpServers": {
     "boring-moke": {
       "command": "npx",
-      "args": ["--yes", "--package", "boring-moke-cli@0.2.1", "bmcli", "ig", "mcp"]
+      "args": ["--yes", "--package", "boring-moke-cli@0.2.2", "bmcli", "ig", "mcp"]
     }
   }
 }

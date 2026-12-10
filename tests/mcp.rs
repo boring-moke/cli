@@ -34,7 +34,7 @@ impl Fixture {
         };
         let file = fixture.default_env_file();
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, "BMCLI_BASE_URL=https://api.example.test\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=gpt-image-2-c\nBMCLI_DATA_DIR=data\n").unwrap();
+        std::fs::write(file, "BMCLI_BASE_URL=https://api.example.test\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=gpt-image-2\nBMCLI_DATA_DIR=data\n").unwrap();
         fixture
     }
     fn config_home(&self) -> PathBuf {
@@ -163,7 +163,7 @@ fn success(response: &Response) {
 fn default_mcp_children_read_secondary_overrides_instead_of_flattening_the_feature_file() {
     let f = Fixture::new();
     let primary = f.default_env_file();
-    std::fs::write(&primary,"BMCLI_BASE_URL=not-a-url\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=gpt-image-2-c\nBMCLI_DATA_DIR=data\n").unwrap();
+    std::fs::write(&primary,"BMCLI_BASE_URL=not-a-url\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=gpt-image-2\nBMCLI_DATA_DIR=data\n").unwrap();
     let secondary = primary.parent().unwrap().join("generate/.env");
     std::fs::create_dir_all(secondary.parent().unwrap()).unwrap();
     std::fs::write(
@@ -470,11 +470,11 @@ fn mcp_passes_an_explicit_env_file_to_its_native_child_from_another_cwd() {
     std::fs::create_dir_all(&selected_dir).unwrap();
     std::fs::create_dir_all(&other_cwd).unwrap();
     let selected = selected_dir.join("selected.env");
-    std::fs::write(&selected, "BMCLI_BASE_URL=https://selected.example.test\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=gpt-image-2-c\nBMCLI_DATA_DIR=selected-data\n").unwrap();
+    std::fs::write(&selected, "BMCLI_BASE_URL=https://selected.example.test\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=gpt-image-2\nBMCLI_DATA_DIR=selected-data\n").unwrap();
     // A child that silently returns to its default user configuration would report
     // an invalid API URL. The missing-key result therefore proves --env-file forwarding.
-    std::fs::write(f.default_env_file(), "BMCLI_BASE_URL=not-a-url\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=gpt-image-2-c\nBMCLI_DATA_DIR=wrong-data\n").unwrap();
-    std::fs::write(other_cwd.join(".env"), "BMCLI_BASE_URL=not-a-url\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=gpt-image-2-c\nBMCLI_DATA_DIR=wrong-data\n").unwrap();
+    std::fs::write(f.default_env_file(), "BMCLI_BASE_URL=not-a-url\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=gpt-image-2\nBMCLI_DATA_DIR=wrong-data\n").unwrap();
+    std::fs::write(other_cwd.join(".env"), "BMCLI_BASE_URL=not-a-url\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=gpt-image-2\nBMCLI_DATA_DIR=wrong-data\n").unwrap();
     let response = f.run_in(
         SHORT,
         "ig",

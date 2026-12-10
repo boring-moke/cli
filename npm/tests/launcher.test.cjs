@@ -19,7 +19,7 @@ function packageCopy(t) {
   }
   const report = process.report?.getReport();
   const selected = selectPlatform(process.platform, process.arch, report);
-  fs.writeFileSync(path.join(temp, '.env'), 'BMCLI_BASE_URL=https://api.example.test\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=gpt-image-2-c\nBMCLI_DATA_DIR=data\n');
+  fs.writeFileSync(path.join(temp, '.env'), 'BMCLI_BASE_URL=https://api.example.test\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=gpt-image-2\nBMCLI_DATA_DIR=data\n');
   const env = { ...process.env, NODE_PATH: '' };
   return { temp, root, selected, env };
 }

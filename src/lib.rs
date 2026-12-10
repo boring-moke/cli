@@ -3,6 +3,7 @@ pub mod cli;
 pub mod config;
 pub mod mcp;
 pub mod media;
+pub mod models;
 pub mod paths;
 pub mod setup;
 pub mod store;

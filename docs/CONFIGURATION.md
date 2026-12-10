@@ -1,6 +1,4 @@
-# 0.2.1 配置与目录
-
-本文描述0.2.1，配置层级、引导、异cwd发现、机器模式和动作输出已通过本地与四平台CI/离线安装验证。npm0.2.1五包发布、注册表核对和真实在线安装验收均已通过；npm0.2.0已发布记录单独保留。
+# 0.2.2 配置与目录
 
 ## 应用目录与全局文件
 
@@ -44,8 +42,14 @@ envRoot/
 ```dotenv
 BMCLI_API_KEY=
 BMCLI_BASE_URL=https://api.ccimz.com
-BMCLI_IMAGE_MODEL=gpt-image-2-c
+BMCLI_IMAGE_MODEL=auto
 ```
+
+`auto` 为默认策略。每个新图片、编辑或图片批次在提交前只读查询 `/v1/models`，从 `gpt-image-数字版本` 系列选择最新版本；按数值比较版本（如 2.10 大于 2.9），同版本依次比较服务的 `created` 时间、优先无变体的名称，再按名称确定排序。只使用服务实际返回的名称，没有候选时停止，不回退到写死的型号。
+
+本次选定的具体名称保存在请求记录中；同 ID 重跑或恢复沿用该名称，不因服务更新而切换。`--dry-run` 不联网，保留 `auto` 待真实提交时解析。视频继续使用命令中显式指定的 `--model`。
+
+设置具体名称（如 `BMCLI_IMAGE_MODEL=gpt-image-2`）可固定型号，不执行自动查询。`bmcli ig doctor --check-api --json` 返回配置策略、`api.resolved_image_model` 与 `api.image_model_listed`。已有 `.env` 的显式模型值不会随默认值更新自动替换。若旧默认明确为 `gpt-image-2-c`，且希望跟随服务最新版本，手动将该行改为 `BMCLI_IMAGE_MODEL=auto`；其它自定义型号保持原样。检查功能文件、动作覆盖文件或显式单文件中实际生效的值，只修改目标模型行，保留Key和数据位置。修改仅影响新请求；旧请求的固定型号不变。
 
 一级功能文件还可设置 `BMCLI_DATA_DIR`；为空时继承全局 `dataRoot/image-generator`，相对路径以该功能文件父目录为基准。二级动作文件只接受上述三个媒体字段，禁止 `BMCLI_DATA_DIR`，避免动作之间分裂请求索引。没有对应文件或字段时沿用上级值或非秘密默认值；真实媒体操作仍需有效 Key。
 
@@ -97,4 +101,4 @@ bmcli ig config show --json
 
 根 `config show` 展示全局布局及公开登录参数；`ig config show` 展示有效媒体设置与来源。`ig config set-key` 仍支持隐藏输入和单行 `--stdin`。实际 Key 不放入全局文件。
 
-本版配置与引导验证已完成；具体CI及真实PTY证据见完整源码中的 `docs/TESTING.md`。
+各版本配置、引导、模型选择与发布证据见完整源码中的 `docs/TESTING.md`。

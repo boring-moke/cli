@@ -1,6 +1,4 @@
-# 0.2.1 全局 SQLite 与维护
-
-0.2.1数据库模块及四平台CI通过，Windows CI产物的schema2迁移/check smoke通过，真实用户会话库schema2、integrity ok。真实用户库的破坏性修复/恢复/清空未执行；npm五包发布、注册表核对和真实在线安装验收均已通过。
+# 0.2.2 全局 SQLite 与维护
 
 数据库固定为 `dataRoot/bmcli.sqlite3`，生命周期锁为 `bmcli.sqlite3.lock`。它保存全局会话和应用状态。功能 `--data-dir` 只影响媒体数据，不改变数据库位置。
 

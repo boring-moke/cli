@@ -350,13 +350,43 @@ impl Service {
         )
     }
     fn safe_error(&self, error: &anyhow::Error) -> String {
-        let raw = error.to_string();
+        let raw: String = error
+            .to_string()
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect();
         let clean = if self.config.api_key.is_empty() {
             raw
         } else {
             raw.replace(&self.config.api_key, "[REDACTED]")
         };
         clean.chars().take(600).collect()
+    }
+    fn server_error_fields(&self, data: &Value) -> String {
+        let key = self.config.api_key.to_ascii_lowercase();
+        ["code", "type", "param"]
+            .into_iter()
+            .filter_map(|field| {
+                let value = data.get("error")?.get(field)?.as_str()?;
+                // These fields are identifiers, never free-form messages. Reject
+                // unexpected values rather than printing or truncating secrets.
+                let lower = value.to_ascii_lowercase();
+                if value.is_empty()
+                    || value.len() > 80
+                    || !value
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"_.:-[]".contains(&c))
+                    || (!key.is_empty() && lower.contains(&key))
+                    || lower.starts_with("sk-")
+                    || lower.starts_with("sk_")
+                    || lower.starts_with("bearer")
+                {
+                    return None;
+                }
+                Some(format!("{field}={value}"))
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
     }
     fn send(
         &self,
@@ -414,7 +444,7 @@ impl Service {
             body,
         })
     }
-    fn decode(&self, response: WireResponse, query: bool) -> Result<Value> {
+    fn decode(&self, response: WireResponse, method: &str, path: &str) -> Result<Value> {
         if !(200..300).contains(&response.status) {
             let data: Value = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
             let quota = matches!(
@@ -427,18 +457,33 @@ impl Service {
                 "API Key 无效。"
             } else if response.status == 429 {
                 "请求限流，请降低并发。"
+            } else if response.status == 404 {
+                "请确认 BMCLI_BASE_URL 支持该接口，并核对 BMCLI_IMAGE_MODEL 与账户权限；可运行 bmcli ig doctor --check-api 检查配置模型是否在列表中。"
             } else {
                 "请求未成功。"
             };
+            // Never echo task IDs or arbitrary paths returned by the service.
+            let route = match path {
+                "/v1/images/generations" | "/v1/images/edits" | "/v1/videos" | "/v1/models" => path,
+                _ if path.starts_with("/v1/videos/") => "/v1/videos/{id}",
+                _ => "<API path>",
+            };
+            let method = if method == "POST" { "POST" } else { "GET" };
+            let fields = self.server_error_fields(&data);
+            let fields = if fields.is_empty() {
+                String::new()
+            } else {
+                format!("；{fields}")
+            };
             return Err(ApiFailure {
                 message: format!(
-                    "媒体服务 HTTP {}：{}{}",
+                    "媒体服务 HTTP {}：{}{}（{method} {route}{fields}）",
                     response.status,
                     reason,
-                    if query {
-                        ""
-                    } else {
+                    if method == "POST" {
                         "未自动重复提交。"
+                    } else {
+                        ""
                     }
                 ),
                 definitive: quota || response.status == 401,
@@ -454,7 +499,6 @@ impl Service {
         Ok(data)
     }
     fn post(&self, path: &str, builder: RequestBuilder, deadline: Instant) -> Result<Value> {
-        let _ = path;
         let response = self
             .send(
                 builder.bearer_auth(&self.config.api_key),
@@ -462,7 +506,7 @@ impl Service {
                 API_LIMIT,
             )
             .map_err(|_| anyhow!("提交响应未收到，结果未知；为避免重复计费不会自动重新提交。"))?;
-        self.decode(response, false)
+        self.decode(response, "POST", path)
     }
     fn get_api(&self, path: &str, deadline: Instant) -> Result<Value> {
         for attempt in 0..=3 {
@@ -486,7 +530,7 @@ impl Service {
                         .min(Duration::from_secs(30));
                     self.wait(retry, deadline)?;
                 }
-                Ok(r) => return self.decode(r, true),
+                Ok(r) => return self.decode(r, "GET", path),
                 Err(_) if attempt < 3 => self.wait(Duration::from_secs(1 << attempt), deadline)?,
                 Err(_) => bail!("媒体服务查询连接失败；请使用相同 ID 恢复。"),
             }
@@ -692,6 +736,14 @@ impl Service {
     pub fn run(&self, kind: &str, input: &Value, id: &str) -> Result<Value> {
         self.run_prepared(kind, input, id, None)
     }
+    fn require_resolved_image_model(&self, kind: &str) -> Result<()> {
+        if matches!(kind, "image" | "edit")
+            && self.config.image_model == crate::models::AUTO_IMAGE_MODEL
+        {
+            bail!("图片模型 auto 尚未解析；请先查询模型列表并固定具体版本后再创建任务。");
+        }
+        Ok(())
+    }
     fn run_prepared(
         &self,
         kind: &str,
@@ -699,6 +751,7 @@ impl Service {
         id: &str,
         prepared: Option<Vec<FilePart>>,
     ) -> Result<Value> {
+        self.require_resolved_image_model(kind)?;
         validate(kind, input, &self.config.image_model)?;
         id_check(id, 100)?;
         let deadline = Instant::now() + self.config.timeout;
@@ -724,9 +777,17 @@ impl Service {
                     record["state"] = json!("received");
                     save_json(&file, record)?;
                 }
-                Some("submitting") => bail!(
-                    "先前提交结果未知，已阻止重复计费；请先在媒体服务控制台核对后再决定是否创建新任务。"
-                ),
+                Some("submitting") => {
+                    let diagnostic = record["error"]
+                        .as_str()
+                        .map(|message| self.safe_error(&anyhow!("{message}")));
+                    bail!(
+                        "先前提交结果未知，已阻止重复计费；请先在媒体服务控制台核对后再决定是否创建新任务。{}",
+                        diagnostic
+                            .map(|message| format!(" 最近诊断：{message}"))
+                            .unwrap_or_default()
+                    );
+                }
                 Some("failed") => bail!("{}", record["error"].as_str().unwrap_or("远端任务失败。")),
                 Some("received") => {}
                 _ => bail!("任务状态损坏，已阻止重复提交。"),
@@ -761,9 +822,9 @@ impl Service {
                         .is_some_and(|failure| failure.definitive)
                     {
                         record["state"] = json!("failed");
-                        record["error"] = json!(self.safe_error(&error));
-                        save_json(&file, &record)?;
                     }
+                    record["error"] = json!(self.safe_error(&error));
+                    save_json(&file, &record)?;
                     return Err(error);
                 }
             };
@@ -978,6 +1039,7 @@ impl Service {
         Ok(output)
     }
     pub fn batch(&self, kind: &str, jobs: &[Value], id: &str, concurrency: usize) -> Result<Value> {
+        self.require_resolved_image_model(kind)?;
         if jobs.is_empty() || jobs.len() > 20 {
             bail!("jobs 需要 1–20 个任务。");
         }
@@ -1069,18 +1131,51 @@ impl Service {
             json!({"status":if succeeded==jobs.len(){"completed"}else if succeeded>0{"partial"}else{"failed"},"succeeded":succeeded,"failed":jobs.len()-succeeded,"results":values}),
         )
     }
-    pub fn doctor(&self) -> Result<Value> {
+    fn listed_models(&self) -> Result<Vec<Value>> {
         let response = self.get_api(
             "/v1/models",
             Instant::now() + self.config.timeout.min(Duration::from_secs(15)),
         )?;
-        let models = response
+        response
             .get("data")
             .and_then(Value::as_array)
-            .context("模型接口响应缺少 data 数组。")?;
-        Ok(
-            json!({"status":"reachable","model_count":models.len(),"media_generation_verified":false}),
-        )
+            .cloned()
+            .context("模型接口响应缺少 data 数组。")
+    }
+    fn image_model_from_list(&self, models: &[Value]) -> Result<String> {
+        if self.config.image_model == crate::models::AUTO_IMAGE_MODEL {
+            crate::models::latest_image_model(models)
+        } else {
+            Ok(self.config.image_model.clone())
+        }
+    }
+    pub fn resolve_image_model(&self) -> Result<String> {
+        if self.config.image_model != crate::models::AUTO_IMAGE_MODEL {
+            return Ok(self.config.image_model.clone());
+        }
+        self.image_model_from_list(&self.listed_models()?)
+    }
+    pub fn doctor(&self) -> Result<Value> {
+        let models = self.listed_models()?;
+        let resolved = self.image_model_from_list(&models)?;
+        let image_model_listed = models
+            .iter()
+            .any(|model| model.get("id").and_then(Value::as_str) == Some(&resolved));
+        let mut result = json!({
+            "status":"reachable",
+            "model_count":models.len(),
+            "image_model":self.config.image_model,
+            "resolved_image_model":resolved,
+            "model_selection":if self.config.image_model == crate::models::AUTO_IMAGE_MODEL {"auto"} else {"explicit"},
+            "image_model_listed":image_model_listed,
+            "media_generation_verified":false
+        });
+        if !image_model_listed {
+            result["warning"] = json!(
+                "模型列表未包含当前图片模型；请核对 BMCLI_IMAGE_MODEL 或账户权限。模型列表查询成功不代表生成已验证。"
+            );
+        }
+        Ok(result)
     }
 }
 
@@ -1104,7 +1199,7 @@ mod tests {
         let config = Config {
             api_key: "TEST_SECRET".into(),
             base_url: "https://api.example.test".into(),
-            image_model: "gpt-image-2-c".into(),
+            image_model: "gpt-image-2".into(),
             data_dir: dir.join("data"),
             output_dir: dir.join("media"),
             timeout: Duration::from_secs(5),
@@ -1173,6 +1268,139 @@ mod tests {
                 .contains("阻止重复计费")
         );
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+    #[test]
+    fn model_404_preserves_safe_diagnostic_without_reposting() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = calls.clone();
+        let s = fixture(move |request| {
+            assert_eq!(request.method(), reqwest::Method::POST);
+            assert_eq!(request.url().path(), "/v1/images/generations");
+            count.fetch_add(1, Ordering::SeqCst);
+            let mut failure = response(json!({"error":{
+                "code":"model_not_found", "type":"invalid_request_error", "param":"model",
+                "message":"private prompt TEST_SECRET must never be printed"
+            }}));
+            failure.status = 404;
+            Ok(failure)
+        });
+        let input = json!({"prompt":"cat"});
+        let error = s
+            .run("image", &input, "missing-model")
+            .unwrap_err()
+            .to_string();
+        for expected in [
+            "媒体服务 HTTP 404",
+            "POST /v1/images/generations",
+            "code=model_not_found",
+            "type=invalid_request_error",
+            "param=model",
+            "bmcli ig doctor --check-api",
+            "未自动重复提交",
+        ] {
+            assert!(error.contains(expected), "{error}");
+        }
+        assert!(!error.contains("private prompt"));
+        assert!(!error.contains("TEST_SECRET"));
+        let journal = read_json(&s.config.data_dir.join("jobs/missing-model.json"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(journal["state"], "submitting");
+        assert_eq!(journal["error"], error);
+        assert!(!journal.to_string().contains("TEST_SECRET"));
+        let resumed = s
+            .run("image", &input, "missing-model")
+            .unwrap_err()
+            .to_string();
+        assert!(resumed.contains("阻止重复计费"));
+        assert!(resumed.contains(&error));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+    #[test]
+    fn route_404_never_echoes_html_or_untrusted_request_paths() {
+        let s = fixture(|request| {
+            assert_eq!(request.url().path(), "/v1/models");
+            Ok(WireResponse {
+                status: 404,
+                headers: BTreeMap::new(),
+                body: b"<html>private body TEST_SECRET</html>".to_vec(),
+            })
+        });
+        let error = s.doctor().unwrap_err().to_string();
+        assert!(error.contains("媒体服务 HTTP 404"));
+        assert!(error.contains("GET /v1/models"));
+        assert!(!error.contains("private body"));
+        assert!(!error.contains("TEST_SECRET"));
+        assert!(!error.contains("<html>"));
+        assert!(!error.contains("未自动重复提交"));
+        let mut failure = response(json!({}));
+        failure.status = 404;
+        let error = s
+            .decode(failure, "GET", "/v1/videos/private-task-id")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("GET /v1/videos/{id}"));
+        assert!(!error.contains("private-task-id"));
+    }
+    #[test]
+    fn server_error_identifiers_reject_malformed_or_sensitive_values() {
+        let s = fixture(|_| bail!("must not call"));
+        for value in [
+            json!(""),
+            json!("x".repeat(81)),
+            json!("bad\ncode"),
+            json!("bad\u{1b}[31m"),
+            json!("https://example.test/secret"),
+            json!("private text"),
+            json!("错误"),
+            json!("TEST_SECRET"),
+            json!("prefix_test_secret_suffix"),
+            json!("sk-another-secret"),
+            json!("sk_another_secret"),
+            json!("Bearer-secret"),
+            Value::Null,
+            json!(123),
+            json!({"nested":"secret"}),
+            json!(["secret"]),
+        ] {
+            let mut failure = response(json!({"error":{
+                "code":value, "type":value, "param":value,
+                "message":"private response TEST_SECRET\nraw message"
+            }}));
+            failure.status = 400;
+            let error = s
+                .decode(failure, "POST", "/v1/images/generations")
+                .unwrap_err()
+                .to_string();
+            for rejected in [
+                "code=",
+                "type=",
+                "param=",
+                "TEST_SECRET",
+                "private response",
+                "raw message",
+            ] {
+                assert!(!error.contains(rejected), "{error}");
+            }
+            assert!(!error.chars().any(char::is_control));
+            assert!(error.chars().count() <= 600);
+        }
+        assert_eq!(
+            s.safe_error(&anyhow!("TEST_SECRET\n\u{1b}body")),
+            "[REDACTED]body"
+        );
+        assert_eq!(s.safe_error(&anyhow!("TEST_\nSECRET")), "[REDACTED]");
+        let escaped: Value = serde_json::from_str(
+            r#"{"error":{"code":"TEST_\u0053ECRET","type":"%54%45%53%54%5f%53%45%43%52%45%54","param":"model"}}"#,
+        ).unwrap();
+        assert_eq!(s.server_error_fields(&escaped), "param=model");
+        let boundary = "x".repeat(80);
+        assert_eq!(
+            s.server_error_fields(
+                &json!({"error":{"code":boundary,"type":"bad value","param":"model"}})
+            ),
+            format!("code={boundary}, param=model")
+        );
     }
     #[test]
     fn model_change_does_not_reuse_cache() {
@@ -1338,33 +1566,39 @@ mod tests {
     }
     #[test]
     fn download_failure_retries_only_download() {
-        let posts = Arc::new(AtomicUsize::new(0));
-        let gets = Arc::new(AtomicUsize::new(0));
-        let p = posts.clone();
-        let g = gets.clone();
-        let s = fixture(move |request| {
-            if request.method() == reqwest::Method::POST {
-                p.fetch_add(1, Ordering::SeqCst);
-                return Ok(response(
-                    json!({"data":[{"url":"https://cdn.example.test/image.png"}]}),
-                ));
-            }
-            let count = g.fetch_add(1, Ordering::SeqCst);
-            Ok(WireResponse {
-                status: if count == 0 { 503 } else { 200 },
-                headers: BTreeMap::new(),
-                body: png(),
-            })
-        });
-        let input = json!({"prompt":"cat"});
-        assert!(
-            s.run("image", &input, "download").unwrap()["artifacts"][0]
-                .get("download_error")
-                .is_some()
-        );
-        assert!(s.run("image", &input, "download").unwrap()["artifacts"][0]["path"].is_string());
-        assert_eq!(posts.load(Ordering::SeqCst), 1);
-        assert_eq!(gets.load(Ordering::SeqCst), 2);
+        for status in [404, 503] {
+            let posts = Arc::new(AtomicUsize::new(0));
+            let gets = Arc::new(AtomicUsize::new(0));
+            let p = posts.clone();
+            let g = gets.clone();
+            let s = fixture(move |request| {
+                if request.method() == reqwest::Method::POST {
+                    p.fetch_add(1, Ordering::SeqCst);
+                    return Ok(response(
+                        json!({"data":[{"url":"https://cdn.example.test/image.png"}]}),
+                    ));
+                }
+                let count = g.fetch_add(1, Ordering::SeqCst);
+                Ok(WireResponse {
+                    status: if count == 0 { status } else { 200 },
+                    headers: BTreeMap::new(),
+                    body: png(),
+                })
+            });
+            let input = json!({"prompt":"cat"});
+            let result = s.run("image", &input, "download").unwrap();
+            assert!(
+                result["artifacts"][0]["download_error"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("媒体下载失败（HTTP {status}）"))
+            );
+            assert!(
+                s.run("image", &input, "download").unwrap()["artifacts"][0]["path"].is_string()
+            );
+            assert_eq!(posts.load(Ordering::SeqCst), 1);
+            assert_eq!(gets.load(Ordering::SeqCst), 2);
+        }
     }
     #[test]
     fn auth_rejection_is_definitive_and_not_reposted() {
@@ -1426,9 +1660,152 @@ mod tests {
         let value = s.doctor().unwrap();
         assert_eq!(
             value,
-            json!({"status":"reachable","model_count":1,"media_generation_verified":false})
+            json!({"status":"reachable","model_count":1,"image_model":"gpt-image-2",
+                "resolved_image_model":"gpt-image-2","model_selection":"explicit",
+                "image_model_listed":false,"media_generation_verified":false,
+                "warning":"模型列表未包含当前图片模型；请核对 BMCLI_IMAGE_MODEL 或账户权限。模型列表查询成功不代表生成已验证。"})
         );
         assert!(!value.to_string().contains("private"));
+    }
+    #[test]
+    fn doctor_reports_matching_model_without_claiming_verified_generation() {
+        let s = fixture(|_| Ok(response(json!({"data":[{"id":"gpt-image-2"}]}))));
+        let result = s.doctor().unwrap();
+        assert_eq!(result["image_model"], "gpt-image-2");
+        assert_eq!(result["image_model_listed"], true);
+        assert_eq!(result["media_generation_verified"], false);
+        assert!(result.get("warning").is_none());
+    }
+    #[test]
+    fn auto_image_resolution_fetches_models_once_and_uses_the_shared_latest_policy() {
+        let models = vec![
+            json!({"id":"gpt-image-2","created":10}),
+            json!({"id":"gpt-image-10-preview","created":50}),
+            json!({"id":"gpt-image-10","created":50}),
+            json!({"id":"gpt-image-10-fast","created":60}),
+            json!({"id":"gpt-4.99","created":9999}),
+        ];
+        let expected = crate::models::latest_image_model(&models).unwrap();
+        let count = Arc::new(AtomicUsize::new(0));
+        let calls = count.clone();
+        let mut service = fixture(move |request| {
+            assert_eq!(request.method(), reqwest::Method::GET);
+            assert_eq!(request.url().path(), "/v1/models");
+            assert_eq!(request.headers()[AUTHORIZATION], "Bearer TEST_SECRET");
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(response(json!({"data":models})))
+        });
+        service.config.image_model = crate::models::AUTO_IMAGE_MODEL.into();
+        assert_eq!(service.resolve_image_model().unwrap(), expected);
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        assert_eq!(service.config.image_model, crate::models::AUTO_IMAGE_MODEL);
+        assert!(!service.config.data_dir.exists());
+    }
+    #[test]
+    fn explicit_image_resolution_preserves_the_configured_id_without_any_get() {
+        let mut service = fixture(|_| bail!("explicit selection must not contact the provider"));
+        service.config.image_model = "provider-custom-image-v42".into();
+        assert_eq!(
+            service.resolve_image_model().unwrap(),
+            "provider-custom-image-v42"
+        );
+        assert!(!service.config.data_dir.exists());
+    }
+    #[test]
+    fn auto_resolution_without_gpt_image_candidates_stops_before_any_submission() {
+        let count = Arc::new(AtomicUsize::new(0));
+        let calls = count.clone();
+        let mut service = fixture(move |request| {
+            assert_eq!(request.method(), reqwest::Method::GET);
+            assert_eq!(request.url().path(), "/v1/models");
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(response(
+                json!({"data":[{"id":"gpt-4.1"},{"id":"dall-e-3"}]}),
+            ))
+        });
+        service.config.image_model = crate::models::AUTO_IMAGE_MODEL.into();
+        assert!(service.resolve_image_model().is_err());
+        assert!(
+            service
+                .run("image", &json!({"prompt":"cat"}), "no-candidate")
+                .is_err()
+        );
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        assert!(!service.config.data_dir.exists());
+    }
+    #[test]
+    fn auto_resolution_requires_a_models_data_array() {
+        for body in [json!({}), json!({"data":null}), json!({"data":{}})] {
+            let mut service = fixture(move |request| {
+                assert_eq!(request.method(), reqwest::Method::GET);
+                Ok(response(body.clone()))
+            });
+            service.config.image_model = crate::models::AUTO_IMAGE_MODEL.into();
+            assert!(
+                service
+                    .resolve_image_model()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("data")
+            );
+            assert!(!service.config.data_dir.exists());
+        }
+    }
+    #[test]
+    fn doctor_auto_reuses_one_model_list_and_reports_the_concrete_selection() {
+        let models = vec![
+            json!({"id":"gpt-image-2"}),
+            json!({"id":"gpt-image-3.2-preview","created":80}),
+        ];
+        let expected = crate::models::latest_image_model(&models).unwrap();
+        let count = Arc::new(AtomicUsize::new(0));
+        let calls = count.clone();
+        let mut service = fixture(move |request| {
+            assert_eq!(request.method(), reqwest::Method::GET);
+            assert_eq!(request.url().path(), "/v1/models");
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(response(json!({"data":models})))
+        });
+        service.config.image_model = crate::models::AUTO_IMAGE_MODEL.into();
+        let result = service.doctor().unwrap();
+        assert_eq!(result["image_model"], crate::models::AUTO_IMAGE_MODEL);
+        assert_eq!(result["resolved_image_model"], expected);
+        assert_eq!(result["model_selection"], "auto");
+        assert_eq!(result["image_model_listed"], true);
+        assert_eq!(result["media_generation_verified"], false);
+        assert_eq!(result["model_count"], 2);
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        assert!(result.get("warning").is_none());
+    }
+    #[test]
+    fn unresolved_auto_rejects_image_edit_and_batch_before_disk_or_http_side_effects() {
+        let mut service = fixture(|_| bail!("unresolved auto must never contact the provider"));
+        service.config.image_model = crate::models::AUTO_IMAGE_MODEL.into();
+        let jobs = [
+            ("image", json!({"prompt":"cat"})),
+            (
+                "edit",
+                json!({"prompt":"blue","images":[service.config.data_dir.join("missing.png")]}),
+            ),
+        ];
+        for (kind, input) in jobs {
+            assert!(
+                service
+                    .run(kind, &input, "unresolved-auto")
+                    .unwrap_err()
+                    .to_string()
+                    .contains("auto")
+            );
+            assert!(
+                service
+                    .batch(kind, &[input], "unresolved-auto-batch", 1)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("auto")
+            );
+        }
+        assert!(!service.config.data_dir.exists());
+        assert!(!service.config.output_dir.exists());
     }
 
     #[test]
@@ -1444,7 +1821,7 @@ mod tests {
             );
             let bytes = request.body_mut().as_mut().unwrap().buffer()?.to_vec();
             let body = String::from_utf8_lossy(&bytes);
-            assert!(body.contains("name=\"model\"\r\n\r\ngpt-image-2-c"));
+            assert!(body.contains("name=\"model\"\r\n\r\ngpt-image-2"));
             assert_eq!(body.matches("name=\"image[]\"").count(), 2);
             assert!(body.contains("name=\"mask\""));
             assert!(body.contains("Content-Type: image/png"));

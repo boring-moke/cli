@@ -157,7 +157,7 @@ fn validate_job(tool: &Tool, input: &Value) -> Result<()> {
     let object = input.as_object().context("Each job must be an object")?;
     only_fields(object, tool.fields)?;
     // Image tools do not accept a model argument; the native configuration selects it.
-    crate::media::validate(tool.kind, input, "gpt-image-2-c")?;
+    crate::media::validate(tool.kind, input, "gpt-image-2")?;
     if let Some(images) = input.get("images").and_then(Value::as_array) {
         for image in images {
             check_reference(image.as_str().context("Invalid image reference")?)?;
