@@ -1,0 +1,54 @@
+[package]
+name = "boring-moke-cli"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.85"
+description = "BoringMokeCli: extensible native CLI with image-generator media workflows"
+repository = "https://github.com/boring-moke/cli"
+homepage = "https://github.com/boring-moke/cli"
+documentation = "https://github.com/boring-moke/cli/blob/main/docs/USAGE.md"
+license = "MIT OR Apache-2.0"
+publish = ["crates-io"]
+readme = "README.md"
+keywords = ["cli", "image-generation", "video", "automation"]
+categories = ["command-line-utilities", "multimedia::images", "multimedia::video"]
+include = [
+    "src/**/*.rs", "tests/**/*.rs", "examples/*.json", "examples/*.txt",
+    "/.env-sample",
+    "/Cargo.toml", "/Cargo.lock", "/README.md", "/CHANGELOG.md", "/LICENSE-*", "/THIRD_PARTY_NOTICES.md",
+    "docs/USAGE.md", "docs/COMMANDS.md", "docs/ARCHITECTURE.md", "docs/DISTRIBUTION.md", "docs/PUBLISHING.md", "docs/AI-INTEGRATION.md", "docs/MCP.md",
+]
+default-run = "bmcli"
+
+[lib]
+name = "boring_moke_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "bmcli"
+path = "src/main.rs"
+
+[[bin]]
+name = "boring-moke-cli"
+path = "src/bin/boring-moke-cli.rs"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+clap = { version = "4.5", features = ["derive"] }
+ctrlc = "3.4"
+fs2 = "0.4"
+hex = "0.4"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "multipart", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

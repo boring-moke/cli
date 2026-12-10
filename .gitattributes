@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.exe binary
+*.tgz binary
+*.crate binary
+*.png binary

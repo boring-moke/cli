@@ -1,0 +1,86 @@
+name: Native and npm distribution artifacts
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  native-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+            package: boring-moke-cli-win32-x64
+            extension: .exe
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            package: boring-moke-cli-linux-x64-gnu
+            extension: ''
+          - os: macos-15
+            target: aarch64-apple-darwin
+            package: boring-moke-cli-darwin-arm64
+            extension: ''
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            package: boring-moke-cli-darwin-x64
+            extension: ''
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Select Rust host and target
+        shell: bash
+        run: |
+          rustup default stable
+          rustup target add '${{ matrix.target }}'
+          rustc -vV
+          cargo --version
+      - name: Verify source formatting
+        run: cargo fmt --all --check
+      - name: Test Rust client
+        run: cargo test --locked --target ${{ matrix.target }}
+      - name: Build native release binaries
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Test npm launcher and native packaging
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            export BMCLI_TEST_NATIVE_BINARY="$PWD/target/${{ matrix.target }}/release/bmcli.exe"
+          fi
+          node --test npm/tests/*.test.cjs
+      - name: Build and pack platform package
+        shell: bash
+        run: |
+          node npm/build-platform-package.mjs --target '${{ matrix.target }}' --binary 'target/${{ matrix.target }}/release/bmcli${{ matrix.extension }}' --output-dir npm/platform-packages
+          mkdir -p npm/artifacts
+          npm pack './npm/platform-packages/${{ matrix.package }}' --pack-destination npm/artifacts
+      - name: Pack main npm launcher once
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        shell: bash
+        run: |
+          cp LICENSE-MIT LICENSE-APACHE .env-sample npm/boring-moke-cli/
+          npm pack ./npm/boring-moke-cli --pack-destination npm/artifacts
+      - name: Prepare native archive
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp 'target/${{ matrix.target }}/release/bmcli${{ matrix.extension }}' dist/
+          cp 'target/${{ matrix.target }}/release/boring-moke-cli${{ matrix.extension }}' dist/
+          cp README.md CHANGELOG.md THIRD_PARTY_NOTICES.md LICENSE-MIT LICENSE-APACHE .env-sample dist/
+          cp -R docs examples dist/
+          tar -czf 'boring-moke-cli-${{ matrix.target }}.tar.gz' -C dist .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: boring-moke-cli-${{ matrix.target }}
+          path: |
+            boring-moke-cli-*.tar.gz
+            npm/artifacts/*.tgz
+          if-no-files-found: error

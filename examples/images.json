@@ -1,0 +1,18 @@
+{
+  "jobs": [
+    {
+      "prompt": "晨雾中的山谷，水彩插画，柔和自然光",
+      "size": "1024x1024",
+      "quality": "low",
+      "format": "png",
+      "n": 1
+    },
+    {
+      "prompt": "黄昏的海岸，水彩插画，暖色天空",
+      "size": "1536x1024",
+      "quality": "medium",
+      "format": "png",
+      "n": 1
+    }
+  ]
+}

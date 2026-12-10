@@ -1,0 +1,44 @@
+{
+  "name": "boring-moke-cli",
+  "version": "0.2.0",
+  "description": "BoringMokeCli native creative tools: image generation, editing and video workflows",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/boring-moke/cli.git",
+    "directory": "npm/boring-moke-cli"
+  },
+  "homepage": "https://github.com/boring-moke/cli",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "bmcli": "bin/bmcli.cjs",
+    "boring-moke-cli": "bin/bmcli.cjs"
+  },
+  "files": [
+    "bin/bmcli.cjs",
+    "lib/platform.cjs",
+    ".env-sample",
+    "README.md",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
+  ],
+  "optionalDependencies": {
+    "boring-moke-cli-win32-x64": "0.2.0",
+    "boring-moke-cli-linux-x64-gnu": "0.2.0",
+    "boring-moke-cli-darwin-arm64": "0.2.0",
+    "boring-moke-cli-darwin-x64": "0.2.0"
+  },
+  "keywords": [
+    "cli",
+    "ai",
+    "image-generation",
+    "video",
+    "rust"
+  ]
+}
