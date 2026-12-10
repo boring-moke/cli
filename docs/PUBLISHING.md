@@ -1,25 +1,69 @@
-# npm 与 crates.io 发布说明
+# 发布记录与0.2.1准备
 
-预检记录日期：2026-12-11（Asia/Shanghai）。本轮 npm 认证已就绪，四平台新 CI 与实际上传待完成；crates.io 尚未发布。
+## 0.2.1：正在准备，尚未发布
 
-## 状态与包范围
+当前源码版本0.2.1，MSRV为Rust1.89。新增全局根、配置覆盖、引导、云登录与SQLite维护的测试和真实联调尚待完成。公共文档和安装示例若标0.2.1，均为发布后的用法，不代表已上架。
 
-包名 `boring-moke-cli`，版本 `0.2.0`，源码许可 `MIT OR Apache-2.0`。源码仓库为 [boring-moke/cli](https://github.com/boring-moke/cli)，Git 地址为 `https://github.com/boring-moke/cli.git`。npm 与 crates.io 尚未上传；源码上传和本地安装不代表已发布注册表包。
+发布前必须重新验证CLI/MCP、非交互行为、云token audience隔离、数据库迁移/损坏保护、四平台构建与包排除；数据库、备份、真实.env和令牌不能打包。不得复用0.2.0通过记录冒充本次结果。0.2.0已上传tarball保持不变。
 
-npm 为 AI 应用主要安装渠道，crates.io 供 Rust 用户从源码安装。二者均可调用普通 CLI 或 MCP stdio。后续可准备 GitHub Releases、winget、Homebrew，当前未宣称上架。
+## 0.2.0：实际发布与验收记录
 
-实际 `.env`、Key、任务记录、媒体和本地测试日志不进入发布包；只发布无秘密 `.env-sample`。Cargo 白名单含源码、测试、示例、公共文档、双 LICENSE 与来源说明。完整本地交付另保留测试报告。
 
-## npm 包和检查
+记录日期：2026-12-11（Asia/Shanghai）。npm 主包和四个平台包 **0.2.0 已实际发布**，发布账户为 `rytesa`。crates.io 尚未发布；GitHub Releases、winget、Homebrew 尚未上架。
 
-主包目录 `npm/boring-moke-cli`，启动器为 `bin/bmcli.cjs`。Node.js 要求 22+。主包以精确 0.2.0 依赖以下平台包，没有 postinstall、运行时下载或 Cargo 编译：
+### 已发布包
 
-- `boring-moke-cli-win32-x64`
-- `boring-moke-cli-linux-x64-gnu`
-- `boring-moke-cli-darwin-arm64`
-- `boring-moke-cli-darwin-x64`
+- [boring-moke-cli](https://www.npmjs.com/package/boring-moke-cli)
+- [boring-moke-cli-win32-x64](https://www.npmjs.com/package/boring-moke-cli-win32-x64)
+- [boring-moke-cli-linux-x64-gnu](https://www.npmjs.com/package/boring-moke-cli-linux-x64-gnu)
+- [boring-moke-cli-darwin-arm64](https://www.npmjs.com/package/boring-moke-cli-darwin-arm64)
+- [boring-moke-cli-darwin-x64](https://www.npmjs.com/package/boring-moke-cli-darwin-x64)
 
-平台包位于 `npm/platform-packages/`，包含一个 `bin/bmcli[.exe]` 和双许可证。Windows 本地生成示例：
+五包均取得 `+ 包名@0.2.0` 上传成功回执。主包需要 Node.js 22+，通过精确 0.2.0 可选依赖启动对应 Rust 二进制；没有 postinstall、运行时下载或用户本机 Cargo 编译。
+
+```sh
+npm install -g boring-moke-cli@0.2.0 --include=optional
+bmcli --version
+bmcli ig config set-key
+npx --yes boring-moke-cli@0.2.0 ig generate --prompt "海边的猫" --dry-run --json
+```
+
+五包公开版本元数据及发布账户 rytesa 已核对，SRI 均匹配 CI tarball；四个平台二进制 tgz 均返回 HTTP 200。真实注册表在线安装在全新 global prefix 和 cache 下启用 --ignore-scripts --include=optional，CLI、双入口、配置、stdin Key、dry-run 与 MCP 五工具 smoke 全部通过。
+
+### 源码与 CI 证据
+
+源码仓库为 [boring-moke/cli](https://github.com/boring-moke/cli)，本次源码提交为 [ee0a351](https://github.com/boring-moke/cli/commit/ee0a351)。
+
+[运行 48630441886](https://github.com/boring-moke/cli/actions/runs/48630441886) 的 Windows、Linux 和 macOS Intel 任务全部成功。该次 macOS ARM 任务排队约 15 分钟后因 GitHub 容量被取消，不计为测试失败。
+
+仅修改工作流以支持单独 ARM 重试的 [e1ad2bd](https://github.com/boring-moke/cli/commit/e1ad2bd) 在 [运行 48632646551](https://github.com/boring-moke/cli/actions/runs/48632646551) 的 macOS 26 ARM 任务全部成功。`src/`、`Cargo.toml`、`Cargo.lock` 和 npm 源码树与 ee0a351 一致；重试改变运行调度，未改变所发布功能代码。
+
+### 包审计与安装记录
+
+| 项目 | 已确认结果 |
+| --- | --- |
+| CI 目标 | Windows x64、Linux x64 GNU、macOS x64、macOS arm64 全部成功 |
+| 五个 npm tgz | 审计通过：主包 7 文件、每个平台包 5 文件 |
+| 二进制 | PE / ELF / Mach-O 目标与 SHA-256 核对通过，POSIX 执行模式 0755 |
+| 配置排除 | 只有空 Key 的 `.env-sample`，无实际 `.env` 或用户 Key |
+| Windows CI tgz 离线安装 | global prefix + ignore-scripts 安装成功 |
+| 离线 smoke | 两个入口、config init、stdin Key、dry-run、MCP 五工具通过 |
+| npm 真实上传 | 五包 0.2.0 上传成功 |
+| 注册表 SRI / 在线安装 smoke | 通过：五包 SRI 匹配、四个二进制 tgz HTTP 200；全新 prefix/cache 的真实安装及全部 smoke 通过 |
+| crates.io | 尚未发布 |
+| 媒体服务只读或收费调用 | 本轮未执行 |
+
+各平台测试数量及配置验收见完整本地源码的 `docs/TESTING.md`。安装和协议测试不证明模板服务的媒体兼容性、账户权限或生成效果。
+
+### 配置与发布边界
+
+默认配置为用户配置目录中的单个 `.env`。`config set-key` 隐藏输入，自动化用 `--stdin`；文件缺失时创建默认模板，存在时只更新 Key，JSON 不回传密钥。项目文件显式使用 `--env-file`，不自动读取 cwd 的文件。
+
+实际配置、任务、媒体和运行日志不进入发布包。源码采用 MIT OR Apache-2.0；第三方和服务条款见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。
+
+### 维护者后续发布
+
+0.2.0 已上传，不重复上传同版本。下一次 npm 发布前先更新版本与精确平台依赖，再用对应平台真实构建生成包。平台包先上传，主包最后上传。
 
 ```powershell
 node npm/build-platform-package.mjs --target x86_64-pc-windows-msvc --binary target/release/bmcli.exe --output-dir npm/platform-packages
@@ -28,74 +72,17 @@ npm pack ./npm/platform-packages/boring-moke-cli-win32-x64 --dry-run --json
 npm pack ./npm/boring-moke-cli --dry-run --json
 ```
 
-脚本拒绝覆盖已有平台目录；重复构建使用新的输出目录。每个平台必须在对应 runner 编译并验证，不能改名替代。本次默认用户目录与 set-key 修改后的四平台新 CI 尚待触发；本地 Windows 验证不代表全部发布目标已通过。
+其他目标使用对应 runner 的真实程序。脚本拒绝覆盖已存在的平台目录，重复构建选择新的输出位置。维护者在本人终端登录并发布，不把凭证写进源码或聊天。
 
-维护者在本人终端完成账户登录及所需验证：
-
-```powershell
-npm login
-npm whoami
-```
-
-凭证、密码和验证码不发到聊天或源码。依 npm 的现行账户规则完成发布验证。[npm 登录](https://docs.npmjs.com/cli/v11/commands/npm-login)
-
-对每个准备好的包先执行 `npm publish --dry-run --access public`，核对清单和二进制。完整四平台发布时先平台包，最后主包：
+crates.io 仍可另行准备首次发布：
 
 ```powershell
-npm publish ./npm/platform-packages/boring-moke-cli-win32-x64 --access public
-npm publish ./npm/platform-packages/boring-moke-cli-linux-x64-gnu --access public
-npm publish ./npm/platform-packages/boring-moke-cli-darwin-arm64 --access public
-npm publish ./npm/platform-packages/boring-moke-cli-darwin-x64 --access public
-npm publish ./npm/boring-moke-cli --access public
-```
-
-npm 发布认证已就绪。待此次四平台 CI、产物和最终包检查完成后执行本次上传；当前不声明已发布。上传成功后以干净环境验证：
-
-```powershell
-npm i -g boring-moke-cli@0.2.0
-bmcli --version
-boring-moke-cli --version
-bmcli ig generate --prompt "海边的猫" --dry-run --json
-```
-
-安装后使用 `bmcli ig config set-key` 隐藏输入，或由安全宿主调用 `config set-key --stdin`。默认文件位于用户配置目录；项目文件须显式 `--env-file`，不自动读取 cwd 的 `.env`。文件缺失时创建模板，已有文件只更新 Key，JSON 不回传密钥。服务真实连通需独立记录，不能以安装成功代替。
-
-## Cargo 包检查与发布
-
-```powershell
-cargo fmt --all --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
 cargo package --list --locked
 cargo publish --dry-run --locked
-```
-
-`--dry-run` 完成检查、打包、解包和编译验证但不上传，产物在 `target/package`。检查解包清单中有 `.env-sample` 且没有实际 `.env`。[Cargo 打包流程](https://doc.rust-lang.org/cargo/reference/publishing.html#packaging-a-crate)
-
-crates.io 首次发布需账号、验证邮箱和发布权限；名称与版本由注册表管理，已上传版本通常不可覆盖。维护者只在本人终端私密输入令牌：[Cargo 发布指南](https://doc.rust-lang.org/cargo/reference/publishing.html)
-
-```powershell
-cargo login --registry crates-io
+# 本机完成注册表登录和包审查后，才执行实际上传
 cargo publish --locked --registry crates-io
 ```
 
-发布后可验证 `cargo install boring-moke-cli --version 0.2.0 --locked`。未配置令牌时不执行真实上传，后续修订使用新版本。
+Cargo dry-run 打包、解包并编译但不上传；实际 `.env` 必须排除。[Cargo 发布指南](https://doc.rust-lang.org/cargo/reference/publishing.html)
 
-注册表安装不读取项目级 Cargo 配置，Windows 静态 CRT 的保证范围见 [DISTRIBUTION.md](DISTRIBUTION.md)。本项目工作流只构建、测试和上传工件，不自动发布。
-
-## 本轮发布预检结果
-
-| 项目 | 实际结果 |
-| --- | --- |
-| Windows Rust 回归 | 95/95 通过：52 模块、33 CLI、10 MCP |
-| Clippy | `-D warnings` 通过 |
-| 隐藏输入与配置更新 | 真实 PTY 无回显；默认用户目录、stdin、保留设置及原子更新已覆盖 |
-| npm 测试 | 19 通过、0 失败；Windows 跳过 1 项 POSIX 权限检查 |
-| 四平台新 CI | 待触发和验证，不声明全平台通过 |
-| Cargo 包清单 | 28 个文件，仅含 `.env-sample`，无实际 `.env` |
-| npm 最终包清单及安装 smoke | 待按本次变更复核 |
-| npm 真实上传 | 认证已就绪，待本次发布 |
-| crates.io | 尚未发布 |
-| 真实服务或收费媒体调用 | 本轮未执行 |
-
-最终发布完成后补充实际 commit、CI run、注册表版本和安装验证结果。源码双许可和第三方范围见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。
+当前不能将 `cargo install boring-moke-cli --version 0.2.0 --locked` 当作已上架命令。源码安装可使用 `cargo install --path . --locked`。注册表安装的静态 CRT 边界见 [DISTRIBUTION.md](DISTRIBUTION.md)。工作流只构建和上传工件，真实 npm 发布由维护者另行执行。

@@ -1,97 +1,71 @@
 # BoringMokeCli
 
-Rust 原生创作工具，支持终端 CLI 和 MCP stdio。npm 启动器选择匹配平台的预编译程序，不执行 Cargo 编译。
+Rust 原生创作工具的 npm 启动器，支持终端 CLI 和 MCP stdio。[源码与完整文档](https://github.com/boring-moke/cli) · [npm 包](https://www.npmjs.com/package/boring-moke-cli)
 
-[源码与完整文档](https://github.com/boring-moke/cli) · [npm 包](https://www.npmjs.com/package/boring-moke-cli)
+0.2.1 提供首次运行引导、功能与动作配置覆盖、Native Device Flow云登录和全局SQLite会话维护。
 
-## 安装与快速开始
+## 安装和引导
 
 需要 Node.js 22+：
 
 ```sh
-npm install -g boring-moke-cli@0.2.0 --include=optional
-bmcli --version
+npm install -g boring-moke-cli@0.2.1 --include=optional
+bmcli
+```
+
+TTY 终端首次运行根命令或 `bmcli ig` 且没有动作时，配置或数据缺失会进入引导，选择 env/data 两根；也可显式 `bmcli setup` 或 `bmcli ig config setup`。已有配置不覆盖。非 TTY、JSON、MCP、帮助、版本和 dry-run 不自动交互，缺配置时返回 `nextCommand`。
+
+## 配置
+
+全局 `appHome/.env` 保存 env/data 根与公开登录参数。appHome 为 Windows `%APPDATA%\boring-moke-cli`、macOS `$HOME/Library/Application Support/boring-moke-cli`、Linux `${XDG_CONFIG_HOME:-$HOME/.config}/boring-moke-cli`。
+
+```sh
+bmcli config show --json
 bmcli ig config set-key
 bmcli ig generate --prompt "海边的猫" --dry-run --json
 ```
 
-`config set-key` 在本机终端隐藏输入 Key，文件不存在时自动创建默认模板。存在时只更新 Key，保留其他配置；结果不回显密钥。`bmcli` 与 `boring-moke-cli` 等价，`ig` 为 `image-generator` 简写。
+功能文件 `envRoot/image-generator/.env` 支持 Key、地址、模型与可空的数据目录。动作文件 `envRoot/image-generator/<operation>/.env` 只覆盖前三项，不允许数据目录。Key 隐藏输入，也可用 `config set-key --stdin` 从安全宿主单行写入，不进 argv 或 JSON。
+
+显式 `--env-file PATH` 保持独立单文件模式，不合并层级。已有真实配置不自动迁移，后续使用自定义文件继续传路径。实际配置、数据库、备份和媒体日志不进入 npm 包。
+
+## 云端与数据库
 
 ```sh
-npx --yes boring-moke-cli@0.2.0 ig generate --prompt "海边的猫" --dry-run --json
+bmcli auth login
+bmcli auth status --json
+bmcli auth refresh
+bmcli auth logout
+bmcli db check --json
 ```
 
-## 用户配置
+Native Device Flow 使用公开 Client ID，无 App Secret。会话在全局 `dataRoot/bmcli.sqlite3`，独立于媒体 `--data-dir`。两个资源分别取得与验证 audience 对应的 token。数据库提供检查、迁移、备份、修复、恢复与显式清空；损坏不会被清空后伪称修复。
 
-唯一配置文件为用户目录中的单个 `.env`：
+## MCP
 
-| 系统 | 默认文件 |
-| --- | --- |
-| Windows | `%APPDATA%\boring-moke-cli\image-generator\.env` |
-| macOS | `$HOME/Library/Application Support/boring-moke-cli/image-generator/.env` |
-| Linux | `${XDG_CONFIG_HOME:-$HOME/.config}/boring-moke-cli/image-generator/.env` |
-
-程序不自动读取当前工作目录的 `.env`。默认模板：
-
-```dotenv
-BMCLI_BASE_URL=https://api.ccimz.com
-BMCLI_API_KEY=
-BMCLI_IMAGE_MODEL=gpt-image-2-c
-BMCLI_DATA_DIR=.bmcli-data
-```
-
-`BMCLI_DATA_DIR` 相对选定文件的父目录。`config init` 创建空 Key 模板且拒绝覆盖，`config show --json` 输出脱敏设置。自动化使用 `config set-key --stdin --json`，由安全宿主写入一行 Key 后关闭 stdin，不把 Key 放进参数或聊天。
-
-使用已有项目文件时明确指定；程序不自动迁移真实密钥：
-
-```sh
-bmcli --env-file /absolute/project/.env ig config set-key
-bmcli --env-file /absolute/project/.env ig generate --prompt "海边的猫" --request-id cat-001 --json
-bmcli --env-file /absolute/project/.env ig resume cat-001 --json
-```
-
-实际文件不进入发布包。服务权限、计费、模型与参数兼容性由实际账户决定。
-
-## MCP 接入
-
-使用默认用户配置，无需给客户端填写 Key 或配置路径：
+固定版本MCP配置：
 
 ```json
 {
   "mcpServers": {
     "boring-moke": {
       "command": "npx",
-      "args": ["--yes", "--package", "boring-moke-cli@0.2.0", "bmcli", "ig", "mcp"]
+      "args": ["--yes", "--package", "boring-moke-cli@0.2.1", "bmcli", "ig", "mcp"]
     }
   }
 }
 ```
 
-全局安装后可用 `command: "bmcli"`、`args: ["ig","mcp"]`。Windows 部分客户端需要 `npx.cmd` 或 `cmd /c`，也可指定原生 EXE 绝对路径。使用项目文件时，在 args 追加 `["--env-file","本机项目文件的绝对路径"]`。
+默认用户布局无需传 Key 或路径；显式单文件可追加 `--env-file`。Windows 部分客户端需 `npx.cmd` 或原生 EXE 绝对路径。
 
-五工具为 `generate_images`、`edit_images`、`generate_images_batch`、`generate_video`、`generate_videos`，全部必填稳定的 `request_id`。参考图使用同机绝对路径或 HTTPS URL。服务将选定配置的绝对路径传给子 CLI。
+五工具为 `generate_images`、`edit_images`、`generate_images_batch`、`generate_video`、`generate_videos`，全部必填稳定 `request_id`。text 为结果 JSON，部分失败仍保留成功项，本地路径不自动上传附件。协议顺序处理，没有即时取消保证。
 
-工具 text 为结果 JSON，非零执行结果标记 `isError` 并保留成功条目。`artifacts[].path` 是服务所在电脑的本地文件，不自动上传附件。stdout 专用于逐行 JSON-RPC，stderr 为日志。长任务期间协议顺序处理，没有即时取消保证。
+## 运行与恢复
 
-## 终端 AI 与恢复
+npm 精确选择同版本平台包，没有 postinstall、运行时下载或 Cargo 编译。平台目标为 Windows x64、Linux x64 GNU、macOS arm64/x64；各平台需要匹配OS、CPU和系统ABI。独立原生程序无需 Node.js，源码构建需 Rust 1.89+。
 
-使用参数数组传入提示词，长文本可用 `--prompt-file`。`--json` 将原生结果写 stdout、提示写 stderr；启动器失败可能只有 stderr 和退出码 1。
+终端 AI 用参数数组、`--json` 和稳定 ID；断线或下载失败按原 ID、参数和数据位置恢复，POST 结果未知不自动换 ID。真实媒体操作使用额度，本地中断不保证远端取消或退款。
 
-退出码：0 完整成功、1 运行失败或全部失败、2 参数错误、3 部分任务或保存失败、130 本地中断。真实生成会使用额度。同一任务恢复保持原 ID、参数和选定配置；POST 结果未知先核对服务状态，不能盲目换 ID 重提。本地停止不代表远端取消或退款。
+退出码：0 完整成功、1 运行失败、2 参数错误、3 部分或保存失败、130 中断。启动器失败可能仅有 stderr，无 stdout JSON。
 
-## 平台与安装行为
-
-| 平台 | 原生包 |
-| --- | --- |
-| Windows x64 | `boring-moke-cli-win32-x64` |
-| Linux x64 GNU/glibc | `boring-moke-cli-linux-x64-gnu` |
-| macOS arm64 | `boring-moke-cli-darwin-arm64` |
-| macOS x64 | `boring-moke-cli-darwin-x64` |
-
-主包和平台包精确版本为 0.2.0。Linux musl 和未列架构不在范围，GNU 程序仍受系统 ABI 约束。
-
-没有 postinstall、运行时下载或 Cargo 编译；npm 在安装时取得平台可选依赖。不要使用 `--omit=optional`，缺少平台包时以 `--include=optional` 重新安装。启动器核对版本和程序，不回退下载或修改执行权限。独立原生程序无需 Node.js。
-
-## 许可证
-
-MIT OR Apache-2.0 双许可证。服务账户、模型权限、计费和内容规则遵循服务条款。
+MIT OR Apache-2.0 双许可；服务账户、权限和计费另遵其条款。

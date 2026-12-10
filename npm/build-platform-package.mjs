@@ -3,6 +3,7 @@ import { readFile, writeFile, mkdir, stat, copyFile } from 'node:fs/promises';
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const targets = {
@@ -42,6 +43,10 @@ async function main() {
   const binary = resolve(values['--binary']);
   if (!(await stat(binary)).isFile()) throw new Error('The input binary is not a regular file.');
   const bytes = await readFile(binary); validateBinary(bytes, target);
+  if (process.platform === metadata.os && process.arch === metadata.cpu) {
+    const actual = execFileSync(binary, ['--version'], { encoding: 'utf8', windowsHide: true, timeout: 10000 }).trim();
+    if (actual !== `bmcli ${version}`) throw new Error('The native executable version does not match Cargo and npm. Build a fresh release binary.');
+  }
   const name = 'boring-moke-cli-' + metadata.suffix;
   const output = resolve(values['--output-dir'], name);
   try { await stat(output); throw new Error('Output already exists; choose a fresh output directory.'); } catch (error) { if (error.code !== 'ENOENT') throw error; }

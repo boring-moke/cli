@@ -48,7 +48,7 @@ impl Fixture {
         let home = self.config_home();
         #[cfg(target_os = "macos")]
         let home = home.join("Library/Application Support");
-        home.join("boring-moke-cli/image-generator/.env")
+        home.join("boring-moke-cli/env/image-generator/.env")
     }
     fn run(&self, binary: &str, feature: &str, lines: Vec<String>) -> Response {
         self.run_in(binary, feature, lines, self.directory.path(), None)
@@ -157,6 +157,43 @@ fn initialized() -> String {
 }
 fn success(response: &Response) {
     assert_eq!(response.code, 0, "{}", response.stderr);
+}
+
+#[test]
+fn default_mcp_children_read_secondary_overrides_instead_of_flattening_the_feature_file() {
+    let f = Fixture::new();
+    let primary = f.default_env_file();
+    std::fs::write(&primary,"BMCLI_BASE_URL=not-a-url\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=gpt-image-2-c\nBMCLI_DATA_DIR=data\n").unwrap();
+    let secondary = primary.parent().unwrap().join("generate/.env");
+    std::fs::create_dir_all(secondary.parent().unwrap()).unwrap();
+    std::fs::write(
+        &secondary,
+        "BMCLI_BASE_URL=https://secondary.example.test\n",
+    )
+    .unwrap();
+    let response = f.run(
+        SHORT,
+        "ig",
+        vec![tool(
+            1,
+            "generate_images",
+            json!({"request_id":"layered-env","prompt":"cat"}),
+        )],
+    );
+    success(&response);
+    assert_eq!(response.messages[0]["result"]["isError"], true);
+    let text = response.messages[0]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    let error: Value = serde_json::from_str(text).unwrap();
+    assert!(
+        error["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("BMCLI_API_KEY")
+    );
+    assert!(!text.contains("API URL"));
+    f.assert_no_tasks();
 }
 
 #[test]

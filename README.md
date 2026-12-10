@@ -1,86 +1,74 @@
 # BoringMokeCli
 
-Rust 原生创作工具，提供图片生成、编辑、批量图片、视频和批量视频。终端 AI 可调用 CLI，MCP 客户端可启动本机 stdio 服务。`bmcli` 与 `boring-moke-cli` 等价，`ig` 是 `image-generator` 的简写。
+Rust 原生创作工具，提供终端 CLI 与 MCP stdio。当前文档对应 **0.2.1 准备版，尚未发布**；npm 0.2.0 已完成五包发布、SRI 核对和真实在线安装验证。[源码](https://github.com/boring-moke/cli) · [npm](https://www.npmjs.com/package/boring-moke-cli)
 
-[源码与完整文档](https://github.com/boring-moke/cli) · [npm 包](https://www.npmjs.com/package/boring-moke-cli)
+0.2.1 新增首次运行引导、分层配置、第一方 Native Device Flow 登录与全局 SQLite 状态维护。这些新能力的测试和真实登录结果尚待验证，不能继承 0.2.0 的通过记录。
 
-## 安装与配置
+## 安装与首次使用
 
-npm 为主要安装入口，需要 Node.js 22+。本轮 `0.2.0` 正在首次发布流程中，最终上传和平台结果以发布记录为准：
+npm 启动器需要 Node.js 22+。**下列 0.2.1 安装命令在该版本发布后使用**：
 
 ```sh
-npm install -g boring-moke-cli@0.2.0 --include=optional
-bmcli --version
+npm install -g boring-moke-cli@0.2.1 --include=optional
+bmcli
+```
+
+终端中首次运行 `bmcli` 或 `bmcli ig` 且没有动作时，配置或数据缺失会启动引导，选择 env/data 两个根目录。也可显式 `bmcli setup` 或 `bmcli ig config setup`。已有配置不覆盖。
+
+0.2.0 当前可用：`npm install -g boring-moke-cli@0.2.0 --include=optional`。新引导、云登录和分层目录属于 0.2.1，不能用 0.2.0 安装验证它们。源码构建需 Rust 1.89+，原生发行程序运行无需 Rust。
+
+## 全局目录与媒体配置
+
+全局文件为用户 `appHome/.env`，默认 envRoot / dataRoot 为 `appHome/env`、`appHome/data`。`appHome` 在 Windows 为 `%APPDATA%\boring-moke-cli`，macOS 为 `$HOME/Library/Application Support/boring-moke-cli`，Linux 为 `${XDG_CONFIG_HOME:-$HOME/.config}/boring-moke-cli`。
+
+```sh
+bmcli config show --json
 bmcli ig config set-key
+bmcli ig config show --json
 bmcli ig generate --prompt "海边的猫" --dry-run --json
 ```
 
-`config set-key` 在本机终端隐藏输入 API Key。文件不存在时自动创建默认模板；存在时只更新 Key，保留服务地址、模型和数据设置。命令参数及 JSON 结果均不包含密钥。
+功能配置在 `envRoot/image-generator/.env`，动作可在 `envRoot/image-generator/<operation>/.env` 覆盖 Key、服务地址和模型。二级动作禁止覆盖数据目录；请求索引在功能级共享，输出按动作分目录。真实 `.env` 和会话数据库不进入发布包。
 
-默认配置是用户配置目录中的单个 `.env`，与当前工作目录无关：
+`config set-key` 隐藏输入，自动化用单行 `--stdin`，Key 不进 argv 或结果 JSON。显式 `--env-file PATH` 仍为独立单文件模式，不合并层级；自定义文件需后续继续传路径，不使用额外指针。详见 [配置与目录](docs/CONFIGURATION.md)。
 
-| 系统 | 默认文件 |
-| --- | --- |
-| Windows | `%APPDATA%\boring-moke-cli\image-generator\.env` |
-| macOS | `$HOME/Library/Application Support/boring-moke-cli/image-generator/.env` |
-| Linux | `${XDG_CONFIG_HOME:-$HOME/.config}/boring-moke-cli/image-generator/.env` |
-
-默认模板为：
-
-```dotenv
-BMCLI_BASE_URL=https://api.ccimz.com
-BMCLI_API_KEY=
-BMCLI_IMAGE_MODEL=gpt-image-2-c
-BMCLI_DATA_DIR=.bmcli-data
-```
-
-实际 `.env` 只保存在本机，不进入 Git 或发布包。`BMCLI_DATA_DIR` 的相对值基于选定文件的父目录。模板服务和模型的实际权限、兼容性与效果本轮未真实验证。
-
-`bmcli ig config init` 仍可创建空 Key 模板，已存在时拒绝覆盖；`config show --json` 查看脱敏设置。自动化可调用 `config set-key --stdin --json`，由宿主通过 stdin 安全写入一行 Key 并关闭输入，不把 Key 放进 argv 或聊天。
-
-已有项目文件需要显式选择，不自动读取或迁移当前目录的 `.env`：
-
-```powershell
-bmcli --env-file D:\projects\BoringMokeCli\.env ig config show --json
-bmcli --env-file D:\projects\BoringMokeCli\.env ig config set-key
-```
-
-## CLI 与 MCP
-
-一次性固定版本调用：
+## 云端登录与数据库
 
 ```sh
-npx --yes boring-moke-cli@0.2.0 ig generate --prompt "月光下的橘猫" --dry-run --json
-bmcli ig generate --prompt "月光下的橘猫" --request-id cat-001 --json
-bmcli ig resume cat-001 --json
+bmcli auth login
+bmcli auth status --json
+bmcli auth refresh
+bmcli auth logout
+bmcli db status --json
+bmcli db check --json
 ```
 
-真实生成使用账户额度。每个新创作使用新 ID，断线、超时或下载失败继续使用原 ID 与参数。
+Native 公共客户端没有 App Secret。公开 Logto 参数在全局文件，会话在 `dataRoot/bmcli.sqlite3`。两个 resource 各自验证 token audience，不能复用同一 access token。真实云登录与迁移测试仍待完成，见 [AUTH.md](docs/AUTH.md)、[DATABASE.md](docs/DATABASE.md)。
 
-MCP 使用默认用户配置时不需要 `--env-file`：
+## AI 与 MCP
+
+非 TTY、JSON、MCP、帮助、版本和 dry-run 不自动进入向导；缺配置时提供可操作提示和 `nextCommand`。终端 agent 使用 `--json`、稳定 `request_id` 与退出码恢复任务。
+
+0.2.1 发布后的 MCP 配置：
 
 ```json
 {
   "mcpServers": {
     "boring-moke": {
       "command": "npx",
-      "args": ["--yes", "--package", "boring-moke-cli@0.2.0", "bmcli", "ig", "mcp"]
+      "args": ["--yes", "--package", "boring-moke-cli@0.2.1", "bmcli", "ig", "mcp"]
     }
   }
 }
 ```
 
-Windows 客户端如不识别 npm shim，可使用 `npx.cmd` 或原生 EXE 绝对路径。`--env-file` 仍可在 MCP 的 `args` 中显式指定项目文件。五工具均需稳定的 `request_id`；结果 `artifacts[].path` 是服务所在电脑的路径。长任务期间消息顺序处理，没有即时取消保证。
+默认按功能和动作加载配置；客户端无需填写 Key。显式项目单文件可追加 `--env-file`。五工具不变，输出文件属于服务所在电脑。长调用顺序处理，没有即时取消保证。更多见 [MCP](docs/MCP.md) 与 [AI 调用](docs/AI-INTEGRATION.md)。
 
-## 其他安装方式与文档
+## 文档与许可
 
-npm 主包通过精确版本的平台可选依赖启动 Rust 程序，没有 postinstall、运行时下载或用户本机 Cargo 编译。直接运行原生发行程序无需 Node.js。
+- [使用手册](docs/USAGE.md)、[命令规划](docs/COMMANDS.md)、[架构](docs/ARCHITECTURE.md)。
+- [分发](docs/DISTRIBUTION.md)、[发布记录](docs/PUBLISHING.md)。
+- 完整源码的 `docs/TESTING.md` 区分 0.2.1 待验证项目与 0.2.0 正式验收。
+- crates.io、GitHub Releases、winget、Homebrew 尚未发布或上架。
 
-crates.io 尚未发布；当前可从 [源码仓库](https://github.com/boring-moke/cli) 使用 `cargo install --path . --locked` 安装，需要 Rust 与平台链接工具。标准构建命令为 `cargo build --release --locked`，产物位于 `target/release/`。
-
-- [完整用法](docs/USAGE.md)、[命令规划](docs/COMMANDS.md)。
-- [AI 调用](docs/AI-INTEGRATION.md)、[MCP 配置](docs/MCP.md)。
-- [架构](docs/ARCHITECTURE.md)、[分发](docs/DISTRIBUTION.md)、[发布](docs/PUBLISHING.md)。
-- 完整本地源码中的 `docs/TESTING.md` 记录实际测试与发布状态。
-
-项目源码采用 **MIT OR Apache-2.0** 双许可证，参见 [LICENSE-MIT](LICENSE-MIT)、[LICENSE-APACHE](LICENSE-APACHE) 和 [第三方说明](THIRD_PARTY_NOTICES.md)。服务账户与第三方依赖遵循各自条款。
+MIT OR Apache-2.0 双许可，见 [LICENSE-MIT](LICENSE-MIT)、[LICENSE-APACHE](LICENSE-APACHE) 和 [第三方范围](THIRD_PARTY_NOTICES.md)。媒体服务模板及模型未因工具安装而视为真实联调通过。

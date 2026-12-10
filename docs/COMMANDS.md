@@ -1,55 +1,58 @@
-# 命令规划
+# 0.2.1 命令规划
 
-统一结构为 `根命令 → 一级功能 → 二级动作 → 参数`。`boring-moke-cli` 与 `bmcli` 等价；`image-generator` 与 `ig` 等价。
+**准备版，尚未发布。** 实际参数以该版 `--help` 为准，测试状态另行记录。两个根命令 `bmcli` / `boring-moke-cli` 等价，功能 `image-generator` / `ig` 规范化为同一目录。
 
 ```text
-boring-moke-cli | bmcli
-├── --help / --version
-├── --env-file PATH
-├── --data-dir DIR / --json
+bmcli
+├── setup
+├── config show
+├── config init --env-root PATH --data-root PATH
+├── auth login | status | refresh | logout
+├── db status | check | migrate | backup | repair | restore | clear
 └── image-generator | ig
-    ├── generate
-    ├── edit
-    ├── batch
-    ├── video
-    ├── video-batch
+    ├── generate | edit | batch | video | video-batch
     ├── mcp
-    ├── config init | set-key | show
+    ├── config setup | init | set-key | show
     ├── doctor [--check-api]
     ├── jobs list | show ID
     └── resume ID
 ```
 
-| 动作 | 主要参数 |
+全局选项：`--json`、`--env-file PATH`、媒体 `--data-dir DIR`。无动作的根 / ig 在 TTY 且配置或数据缺失时可启动引导；非 TTY、JSON、帮助、版本、MCP、dry-run 不自动交互。
+
+## 全局与功能配置
+
+| 命令 | 含义 |
 | --- | --- |
-| `generate` | `--prompt` 或 `--prompt-file`；`--n --size --quality --format` |
-| `edit` | 提示词；重复 `--image`，可选 `--mask --n --size --quality` |
-| `batch` | `--file`，`--concurrency 1..3` |
-| `video` | 提示词；`--model` 必填；`--seconds --size --reference` |
-| `video-batch` | `--file`，`--concurrency 1..3` |
-| `mcp` | stdin/stdout JSON-RPC；全局 `--env-file`、`--data-dir` |
-| `config init` | 在选定位置创建空 Key 的 `.env` 模板，拒绝覆盖 |
-| `config set-key` | 隐藏输入 Key；`--stdin` 读取单行输入，已有文件只更新 Key |
-| `config show` | 显示选定 `.env` 的脱敏设置 |
-| `doctor` | 可选 `--check-api` |
-| `jobs list` / `jobs show ID` | 本地任务查询 |
-| `resume ID` | `--timeout --poll-interval --dry-run` |
+| `setup` / `ig config setup` | 同一首次运行向导，选择全局 env/data 根，已有配置不覆盖 |
+| `config init --env-root PATH --data-root PATH` | 明确创建全局目录与公开登录参数 |
+| `config show` | 查看全局布局与公开参数 |
+| `ig config init` | 创建功能媒体模板，拒绝覆盖 |
+| `ig config set-key [--stdin]` | 隐藏输入或安全单行 stdin，只更新 Key |
+| `ig config show` | 查看有效媒体设置与来源 |
 
-生成共用 `--request-id --output-dir --timeout --poll-interval --dry-run`。`--env-file`、`--data-dir`、`--json` 为全局选项；`mcp` 的 stdout 始终专用于协议。
+全局 appHome/.env 只有两根及三个公开 Logto 字段。功能级可覆盖四项媒体设置，动作级只允许 Key / 地址 / 模型。显式 `--env-file` 为独立单文件，不合并层级。
 
-```powershell
-bmcli --env-file D:\projects\BoringMokeCli\.env ig generate --prompt "一只猫" --dry-run --json
-boring-moke-cli image-generator generate --prompt "一只猫" --dry-run --json
-bmcli --help
-bmcli ig --help
-bmcli ig generate --help
-bmcli ig mcp --help
-```
+## 媒体动作
 
-默认配置是用户配置目录中的单个 `.env`；不自动读取 cwd 下的文件。`--env-file` 显式选择项目文件，相对路径基于 cwd。`config set-key --stdin` 由宿主通过 stdin 传入一行 Key 并关闭输入，Key 不作为参数且不在 JSON 中返回。别名不会改变配置位置、数据目录或任务身份。帮助按根、功能、动作逐层展开，未知命令或不适用参数报错。
+| 动作 | 主要输入 |
+| --- | --- |
+| `ig generate` | `--prompt` 或 `--prompt-file`，`--n --size --quality --format` |
+| `ig edit` | 提示词，重复 `--image`，可选 `--mask --n --size --quality` |
+| `ig batch` | `--file`、`--concurrency 1..3` |
+| `ig video` | 提示词，必填 `--model`，可选 `--seconds --size --reference` |
+| `ig video-batch` | `--file`、`--concurrency 1..3` |
+| `ig resume ID` | 原参数恢复，`--timeout --poll-interval --dry-run` |
+| `ig mcp` | stdio JSON-RPC，五媒体工具 |
 
-## 维护者扩展
+生成动作共用 `--request-id --output-dir --timeout --poll-interval --dry-run`。详细范围见 [USAGE.md](USAGE.md)，MCP schema 见 [MCP.md](MCP.md)。
 
-在 `src/cli.rs` 的 `Feature` 一级功能枚举增加功能及动作，再实现对应路由；两个二进制共用 `src/lib.rs` 执行入口。新功能需定义参数、帮助、结果 JSON、退出码、测试和数据命名空间。当前采用编译期路由，没有动态加载命令。
+## 云登录与数据库
 
-媒体动作与 MCP 五工具的映射见 [MCP.md](MCP.md)，输入格式和配置规则见 [USAGE.md](USAGE.md)。
+`auth login`：`--endpoint URL --client-id ID --resource URL(可重复) --scope NAME(可重复) --timeout SECONDS --no-browser`。
+
+`auth status` 只读本地脱敏信息；`auth refresh [--resource URL]` 切换单个资源；`auth logout [--local-only]` 控制本地退出，默认尝试远端撤销。详见 [AUTH.md](AUTH.md)。
+
+`db status/check/migrate/repair`；`db backup [--output PATH]`；`db restore --from PATH`；`db clear --force`。使用全局 dataRoot，不受功能媒体 `--data-dir` 影响。详见 [DATABASE.md](DATABASE.md)。
+
+新增一级功能时，在 Rust 编译期枚举与路由注册名称、别名、帮助、配置层级和结果合同，不通过动态插件加载。命名和别名始终归一化，避免分裂请求目录。

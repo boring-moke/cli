@@ -1,65 +1,61 @@
-# AI 调用：CLI 与 MCP
+# 0.2.1 AI 调用：CLI 与 MCP
 
-终端型 agent 执行 CLI 读取结果 JSON / 退出码；MCP 客户端启动 `bmcli ig mcp`。两种接口复用同一配置选择、任务记录和恢复规则。
+**准备版，尚未发布。** 当前正式发布并通过注册表安装验证的版本是 0.2.0；新配置、引导、云登录和数据库维护的结果待单独验证。
 
-## 默认用户配置与安全写 Key
+## 机器模式与引导
 
-默认文件是用户配置目录中的 `boring-moke-cli/image-generator/.env`，不会自动读取 cwd 下的文件。Windows 使用 `%APPDATA%`；macOS 使用 `$HOME/Library/Application Support`；Linux 使用 `${XDG_CONFIG_HOME:-$HOME/.config}`。
+非 TTY、`--json`、MCP、`--help`、`--version`、`--dry-run` 不自动进入向导。缺配置返回 actionable 信息与 `nextCommand`，宿主可展示给用户。不要把模型自动执行的无动作调用变成阻塞等待输入。
 
-用户在本机终端隐藏输入：
+人工终端可 `bmcli setup`；TTY 根命令或 ig 无动作且缺配置/数据也会引导。自动化可明确初始化两根：
 
 ```sh
-bmcli ig config set-key
-bmcli ig config show --json
+bmcli config init --env-root /absolute/env --data-root /absolute/data --json
+bmcli config show --json
 ```
 
-自动化调用 `bmcli ig config set-key --stdin --json`，宿主通过子进程 stdin 安全写入单行 Key 并关闭输入。Key 不进入 argv，也不在 JSON 结果中回传。没有文件时创建默认模板；已有文件只修改 Key。不要在对话中请求或保存真实密钥。
+全局 appHome/.env 记录根目录与公开登录参数。功能/动作文件按层级覆盖，动作不能覆盖数据目录。显式 `--env-file` 是独立单文件模式，不合并层级。见 [CONFIGURATION.md](CONFIGURATION.md)。
 
-选用已有项目文件时，显式传 `--env-file`；相对路径基于调用 cwd。不会自动迁移项目密钥，后续恢复保持同一文件和数据目录。
+## 凭证与会话
 
-## MCP 配置
+媒体 Key 用 `ig config set-key` 隐藏输入，自动化可通过 `--stdin` 安全写一行后关闭输入。Key 不进 argv、JSON 或模型对话。全局文件不含 App Secret 或真实 token。
 
-默认用户配置不受宿主工作目录影响：
+云登录是显式 `auth login` 的用户授权，MCP 不自动触发。会话在全局 SQLite，`auth status --json` 只读脱敏状态。资源 token 按 audience 分开取得/验证；不把另一个资源 token 复用。数据库清空和修复不作为普通请求失败的自动恢复动作。
+
+## CLI 合同
+
+用参数数组调用，长文本通过 `--prompt-file`。`--json` 写一个 stdout 结果，stderr 为提示；启动器失败可能仅有 stderr，无 JSON。
+
+| 退出码 | 处理 |
+| --- | --- |
+| 0 | 检查本地 artifacts 路径并交付 |
+| 1 | 核对配置、登录、账户或全部任务失败 |
+| 2 | 修正参数/输入 |
+| 3 | 保留成功项，按原 ID 恢复 |
+| 130 | 本地中断，保留 ID 与数据位置 |
+
+缺配置时优先解析 `nextCommand` 并让用户选择下一步。帮助是可读输出。新功能机器结果字段以实际0.2.1输出为准，不继承旧版测试结论。
+
+## MCP
+
+0.2.1 发布后的配置：
 
 ```json
 {
   "mcpServers": {
     "boring-moke": {
       "command": "npx",
-      "args": ["--yes", "--package", "boring-moke-cli@0.2.0", "bmcli", "ig", "mcp"]
+      "args": ["--yes", "--package", "boring-moke-cli@0.2.1", "bmcli", "ig", "mcp"]
     }
   }
 }
 ```
 
-使用项目配置时，在 args 追加 `["--env-file","D:\\projects\\BoringMokeCli\\.env"]`。服务将选定的绝对路径传给子 CLI。不在 MCP 配置的 env 字段填 Key。更多配置见 [MCP.md](MCP.md)。
+默认按工具动作加载功能与动作覆盖，不要人为追加 --env-file 压平成单文件。用户选择独立文件时才明确传入该选项。五媒体工具与稳定 ID 要求不变，详见 [MCP.md](MCP.md)。
 
-## CLI 结果和退出码
+## 持久化与恢复
 
-以参数数组执行，避免拼接可执行 shell 字符串；长提示词通过 UTF-8 文件与 `--prompt-file`。默认配置可直接调用：
+功能目录共享 requests/jobs/batches/locks，动作输出分别位于 data/feature/operation/outputs。别名规范化后共用同一请求索引。每个新创作用新 ID，断线或保存失败保持原 ID、参数、配置和数据位置。
 
-```sh
-bmcli ig generate --prompt-file ./prompt.txt --request-id agent-cat-001 --dry-run --json
-```
+MCP text 为结果 JSON，非零/部分失败标记 isError，成功项保留。文件属于服务电脑，不自动上传附件。POST 结果未知先核对服务，不能自动换 ID 重提。
 
-`--json` 为一个 stdout 结果对象，stderr 为提示。`--help` 是可读帮助。npm 启动器失败可能仅有 stderr 和退出码 1。
-
-| 退出码 | 处理 |
-| --- | --- |
-| 0 | 核对并交付 `artifacts[].path` |
-| 1 | 检查配置、账户、服务或全部任务失败 |
-| 2 | 修正参数或输入 |
-| 3 | 保留成功条目，按原 ID 恢复 |
-| 130 | 本地中断，保留 ID 与数据目录 |
-
-## MCP 工具与恢复
-
-五工具为 `generate_images`、`edit_images`、`generate_images_batch`、`generate_video`、`generate_videos`，全部必填稳定 `request_id`。提示词直接使用 `prompt`，临时文件由服务管理。
-
-`content[0].text` 为结果 JSON。非零执行结果包括部分失败均标记 `isError`，成功条目仍保留。本地路径属于服务所在电脑，不自动上传附件。
-
-为新创作生成新 ID；断线、超时和下载失败复用原 ID 与参数。默认配置下可 `bmcli ig resume ID`；项目配置恢复继续显式传入原 `--env-file`。POST 结果未知时先核对服务，不能自动换 ID 重提。
-
-服务顺序处理协议消息，长调用使后续 ping 和通知排队，没有即时取消保证。同步 HTTP 可能延迟本地中断处理；停止等待不保证远端取消或退款。
-
-`--dry-run` 无需 Key、不联网；`doctor --check-api` 是只读网络操作。模板服务与模型本轮尚未真实验证。安装及 CI 结果以最终发布记录为准。
+本地取消可能等待同步网络返回，长 MCP 调用使后续消息排队，不保证远端取消或退款。真实媒体操作仍使用服务额度。

@@ -1,61 +1,57 @@
-# 构建与分发
+# 0.2.1 构建与分发
 
-## 三种安装方式
+**当前源码是0.2.1准备版，尚未发布。** npm0.2.0主包和四个平台包已完成发布、SRI与真实在线安装验收；它们不包含本版新增能力。crates.io、GitHub Releases、winget、Homebrew尚未发布或上架。
 
-| 渠道 | 要求 | 当前状态 |
+## 安装方式
+
+| 渠道 | 要求 | 0.2.1状态 |
 | --- | --- | --- |
-| 原生程序 | 匹配 OS / CPU 与系统运行条件 | 本地 Windows 产物；本轮结果待最终记录 |
-| npm 薄启动器 | Node.js 22+；不需 Cargo | 准备首次发布，尚未上传 |
-| crates.io 源码安装 | Rust/Cargo 与平台链接工具 | 准备首次发布，尚未上传 |
+| npm薄启动器 | Node.js22+，无需Cargo | 待本版构建、测试与发布 |
+| 原生二进制 | 匹配OS/CPU与系统条件，无需Rust或Node.js | 待本版产物验收 |
+| 源码构建/本地Cargo安装 | Rust1.89+及平台链接工具 | 开发中，结果待记录 |
+| crates.io源码安装 | Rust/Cargo与平台链接工具 | 尚未发布 |
 
-发布成功后：
+0.2.1发布后：
 
-```powershell
-npm i -g boring-moke-cli
-npx --yes boring-moke-cli@0.2.0 ig --help
-cargo install boring-moke-cli --version 0.2.0 --locked
+```sh
+npm install -g boring-moke-cli@0.2.1 --include=optional
+npx --yes boring-moke-cli@0.2.1 ig --help
 ```
 
-npm 主包用精确版本 0.2.0 的可选依赖选择原生程序，没有 postinstall、运行时下载或 Cargo 编译。主包和匹配平台包由 npm 在安装时获取。省略可选依赖会使平台程序缺失；启动器不会回退下载。
+已发布0.2.0可固定安装验证旧版。不要将准备版的安装示例作为注册表已上架证据。
 
-## 本地配置文件
+npm主包精确匹配同版本平台可选依赖，不使用postinstall、运行时下载或用户本机Cargo编译。安装时由npm获取平台程序，省略optional会使程序缺失。
 
-每次运行选择唯一的本地 `.env`，默认在用户配置目录：Windows `%APPDATA%\boring-moke-cli\image-generator\.env`；macOS `$HOME/Library/Application Support/boring-moke-cli/image-generator/.env`；Linux `${XDG_CONFIG_HOME:-$HOME/.config}/boring-moke-cli/image-generator/.env`。不自动读取 cwd 的文件，显式 `--env-file PATH` 相对 cwd。数据目录相对选定文件父目录。
+## 编译与平台
 
-安装后推荐 `bmcli ig config set-key` 隐藏输入；缺失文件自动创建模板，已有文件只更新 Key。自动化用 `--stdin` 安全写单行并关闭输入，不把 Key 放进参数。`config init` 创建空 Key 且拒绝覆盖，JSON 结果不回传密钥。真实 `.env` 和运行数据不发布；仅附 `.env-sample`。MCP 默认用户配置无需额外路径，项目文件须显式指定，不自动迁移。详见 [USAGE.md](USAGE.md)、[MCP.md](MCP.md)。
-
-## 本地构建和平台
-
-```powershell
+```sh
 cargo build --release --locked
 cargo test --locked
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 ```
 
-标准产物为 `target/release/bmcli[.exe]` 与 `boring-moke-cli[.exe]`。Windows x64 MSVC 本地构建由 `.cargo/config.toml` 启用静态 CRT，避免额外安装相应 VC CRT。系统 DLL 和系统版本要求仍存在。
+MSRV升为Rust1.89。标准输出为target/release/bmcli[.exe]和boring-moke-cli[.exe]。Rust是源码构建要求，原生程序的使用者无需安装Rust。
 
-reqwest 使用 rustls，不依赖系统 OpenSSL；这不代表所有平台完全静态。Linux GNU 仍有 glibc 等系统依赖，不保证全部旧发行版兼容。
+Windows x64 MSVC本地构建启用静态CRT；系统DLL要求仍存在。reqwest使用rustls，不依赖系统OpenSSL，但不代表所有OS完全静态。GNU/glibc程序仍有系统ABI要求。
 
-从注册表执行 `cargo install` 不读取项目级 `.cargo/config.toml`；本地 `--path` 安装才会查找项目配置。因此预编译 Windows EXE 的静态 CRT 不能直接视为注册表安装保证。需要显式指定时，发布后可执行：
+Cargo从注册表安装不读取项目级.cargo/config.toml；因此本地或预编译EXE的静态CRT不能当作注册表安装保证。crates.io将来发布后，需显式配置target/rustflags时按 [Cargo配置发现](https://doc.rust-lang.org/cargo/commands/cargo-install.html#configuration-discovery) 处理。
 
-```powershell
-cargo install boring-moke-cli --version 0.2.0 --locked --target x86_64-pc-windows-msvc --config 'target.x86_64-pc-windows-msvc.rustflags=["-C","target-feature=+crt-static"]'
-```
-
-[Cargo install 配置发现](https://doc.rust-lang.org/cargo/commands/cargo-install.html#configuration-discovery)
-
-## npm 平台包与 CI
-
-| 原生包 | Rust target |
+| 平台包 | target |
 | --- | --- |
-| `boring-moke-cli-win32-x64` | `x86_64-pc-windows-msvc` |
-| `boring-moke-cli-linux-x64-gnu` | `x86_64-unknown-linux-gnu` |
-| `boring-moke-cli-darwin-arm64` | `aarch64-apple-darwin` |
-| `boring-moke-cli-darwin-x64` | `x86_64-apple-darwin` |
+| boring-moke-cli-win32-x64 | x86_64-pc-windows-msvc |
+| boring-moke-cli-linux-x64-gnu | x86_64-unknown-linux-gnu |
+| boring-moke-cli-darwin-arm64 | aarch64-apple-darwin |
+| boring-moke-cli-darwin-x64 | x86_64-apple-darwin |
 
-平台包必须包含真实匹配的二进制。Windows x64 是当前本地构建平台；Linux / macOS 需要 CI 产物和实际测试，不因矩阵已配置就视为通过。Linux musl 和未列出的架构不在当前分发范围。
+0.2.1需重新构建并测试四目标；0.2.0的成功记录不会自动继承。musl和未列架构不在范围。
 
-CI 工作流只测试、构建并上传工件，不配置媒体密钥、不提交媒体任务，也不自动发布注册表或外网 Release。工件应包含公共文档、双许可证和 `.env-sample`，排除本地配置和运行数据。
+## 本地状态与包范围
 
-完整本地源码的 `docs/TESTING.md` 记录实际结果。发布顺序和包检查见 [PUBLISHING.md](PUBLISHING.md)；源码许可和依赖范围见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。
+全局appHome/.env记录env/data根及公开Logto参数，媒体配置逐层覆盖，会话位于dataRoot/bmcli.sqlite3。功能媒体--data-dir不改变全局会话库。显式--env-file为独立单文件模式。
+
+真实.env、SQLite数据库、备份、令牌、任务日志与媒体不进入源码、npm或二进制分发。只发布无秘密模板、公共文档和许可证。
+
+TTY初次缺配置/数据可引导；非TTY/JSON/MCP/帮助/版本/dry-run不自动交互。MCP默认保留层级；独立文件需显式传入。详见 [配置](CONFIGURATION.md)、[数据库](DATABASE.md)、[MCP](MCP.md)。
+
+CI只构建、测试和上传工件，实际发布另行执行。0.2.0正式验收见 [PUBLISHING.md](PUBLISHING.md)，0.2.1待验证项与历史事实在完整源码docs/TESTING.md中分开记录。

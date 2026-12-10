@@ -42,6 +42,20 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Feature {
+    #[command(about = "Guide first-run env and data directory configuration")]
+    Setup,
+    #[command(
+        subcommand,
+        about = "Manage global env/data roots and public login settings"
+    )]
+    Config(RootConfigOp),
+    #[command(subcommand, about = "Sign in to the shared cloud account using Logto")]
+    Auth(AuthOp),
+    #[command(
+        subcommand,
+        about = "Inspect, upgrade and recover the local SQLite database"
+    )]
+    Db(DbOp),
     #[command(
         name = "image-generator",
         visible_alias = "ig",
@@ -85,6 +99,8 @@ enum Operation {
 
 #[derive(Subcommand, Debug)]
 enum ConfigOp {
+    #[command(about = "Guide global directory and feature configuration interactively")]
+    Setup,
     Init {
         #[arg(long)]
         base_url: Option<String>,
@@ -95,8 +111,68 @@ enum ConfigOp {
     SetKey {
         #[arg(long, help = "Read a single Key from stdin instead of the terminal")]
         stdin: bool,
+        #[arg(long, value_parser = crate::paths::OPERATIONS, conflicts_with = "env_file")]
+        operation: Option<String>,
+    },
+    Show {
+        #[arg(long, value_parser = crate::paths::OPERATIONS, conflicts_with = "env_file")]
+        operation: Option<String>,
+    },
+}
+#[derive(Subcommand, Debug)]
+pub enum RootConfigOp {
+    Init {
+        #[arg(long)]
+        env_root: PathBuf,
+        #[arg(long)]
+        data_root: PathBuf,
     },
     Show,
+}
+#[derive(Subcommand, Debug)]
+pub enum AuthOp {
+    Login {
+        #[arg(long)]
+        endpoint: Option<String>,
+        #[arg(long)]
+        client_id: Option<String>,
+        #[arg(long = "resource", action = clap::ArgAction::Append)]
+        resources: Vec<String>,
+        #[arg(long = "scope", action = clap::ArgAction::Append)]
+        scopes: Vec<String>,
+        #[arg(long, default_value = "300", value_parser = positive_duration)]
+        timeout: f64,
+        #[arg(long)]
+        no_browser: bool,
+    },
+    Status,
+    Refresh {
+        #[arg(long)]
+        resource: Option<String>,
+    },
+    Logout {
+        #[arg(long)]
+        local_only: bool,
+    },
+}
+#[derive(Subcommand, Debug)]
+pub enum DbOp {
+    Status,
+    Check,
+    Migrate,
+    Backup {
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
+    Repair,
+    Restore {
+        #[arg(long = "from")]
+        source: PathBuf,
+    },
+    Clear {
+        #[arg(long)]
+        force: bool,
+    },
 }
 #[derive(Subcommand, Debug)]
 enum JobsOp {
@@ -400,13 +476,14 @@ fn check_local(jobs: &[Value], resumable: &[bool]) -> Result<BTreeMap<String, St
             }
             hashes.insert(file.into(), sha(&bytes));
         }
-        if let (Some(mask), Some(first)) = (job["mask"].as_str(), job["images"][0].as_str()) {
-            if hashes.contains_key(mask) && hashes.contains_key(first) {
-                let a = fs::read(first)?;
-                let b = fs::read(mask)?;
-                if a.starts_with(b"\x89PNG") && a[16..24] != b[16..24] {
-                    bail!("Mask and first image dimensions differ");
-                }
+        if let (Some(mask), Some(first)) = (job["mask"].as_str(), job["images"][0].as_str())
+            && hashes.contains_key(mask)
+            && hashes.contains_key(first)
+        {
+            let a = fs::read(first)?;
+            let b = fs::read(mask)?;
+            if a.starts_with(b"\x89PNG") && a[16..24] != b[16..24] {
+                bail!("Mask and first image dimensions differ");
             }
         }
     }
@@ -638,11 +715,175 @@ fn read_api_key(from_stdin: bool) -> AppResult<String> {
     }
 }
 
+fn operation_scope(operation: &Operation) -> Option<&str> {
+    match operation {
+        Operation::Generate(_) => Some("generate"),
+        Operation::Edit(_) => Some("edit"),
+        Operation::Batch(_) => Some("batch"),
+        Operation::Video(_) => Some("video"),
+        Operation::VideoBatch(_) => Some("video-batch"),
+        Operation::Config(ConfigOp::Show { operation }) => operation.as_deref(),
+        _ => None,
+    }
+}
+fn manifest_scope(manifest: &Manifest) -> &'static str {
+    manifest_task_scope(&manifest.kind, manifest.batch)
+}
+fn manifest_task_scope(kind: &str, batch: bool) -> &'static str {
+    match (kind, batch) {
+        ("edit", _) => "edit",
+        ("video", true) => "video-batch",
+        ("video", false) => "video",
+        (_, true) => "batch",
+        _ => "generate",
+    }
+}
+fn setup_interactively(cli: &Cli, cwd: &Path) -> AppResult<Value> {
+    if cli.json
+        || !std::io::stdin().is_terminal()
+        || !std::io::stdout().is_terminal()
+        || !std::io::stderr().is_terminal()
+    {
+        return Err(invalid(
+            "Interactive setup requires a terminal without --json. Run bmcli setup in a terminal, or use bmcli config init --env-root PATH --data-root PATH and bmcli ig config init for automation.",
+        ));
+    }
+    crate::setup::run(cwd, cli.env_file.as_deref(), cli.data_dir.as_deref()).map_err(runtime)
+}
+fn public_layout(layout: &crate::paths::Layout) -> Value {
+    json!({"status":"ok","global_env_file":layout.bootstrap_file,"env_root":layout.env_root,"data_root":layout.data_root,
+        "logto":{"endpoint":layout.logto_endpoint,"client_id":layout.logto_client_id,"resources":layout.logto_resource.split_whitespace().collect::<Vec<_>>()}})
+}
+fn startup_status(cli: &Cli, cwd: &Path) -> Result<Value> {
+    let selected = config::env_path(cwd, cli.env_file.as_deref())?;
+    if cli.env_file.is_some()
+        && fs::symlink_metadata(&selected)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    {
+        let data = cli
+            .data_dir
+            .as_ref()
+            .map(|p| absolute(cwd, p))
+            .unwrap_or_else(|| selected.parent().unwrap_or(cwd).join(".bmcli-data"));
+        return Ok(
+            json!({"status":"needs-configuration","feature":"image-generator","env_file":selected,"data_dir":data,"missing_env":true,"missing_data":!data.is_dir(),"key_configured":false,"next_command":"bmcli setup","interactive":false}),
+        );
+    }
+    let settings = config::inspect(cwd, cli.env_file.as_deref())?;
+    let data = cli
+        .data_dir
+        .as_ref()
+        .map(|p| absolute(cwd, p))
+        .unwrap_or_else(|| settings.data_dir.clone());
+    let missing_env = !settings.env_file.is_file();
+    let missing_data = !data.is_dir();
+    Ok(
+        json!({"status":if missing_env || missing_data {"needs-configuration"}else{"ready"},"feature":"image-generator",
+        "env_file":settings.env_file,"data_dir":data,"missing_env":missing_env,"missing_data":missing_data,
+        "key_configured":settings.key_source!="missing","next_command":"bmcli setup","interactive":false}),
+    )
+}
+
 fn execute(cli: Cli, cancel: Arc<AtomicBool>, active_id: &mut Option<String>) -> AppResult<Value> {
     let cwd = std::env::current_dir().map_err(runtime)?;
-    let Feature::ImageGenerator(feature) = cli
+    if matches!(&cli.feature, Some(Feature::Setup)) {
+        return setup_interactively(&cli, &cwd);
+    }
+    let layout = match cli
         .feature
-        .ok_or_else(|| invalid("Choose a feature; use bmcli --help"))?;
+        .as_ref()
+        .ok_or_else(|| invalid("Choose a feature; use bmcli --help"))?
+    {
+        Feature::ImageGenerator(_) => None,
+        _ if cli.env_file.is_some() || cli.data_dir.is_some() => {
+            return Err(invalid(
+                "Root config/auth/db commands use the global roots. --env-file and --data-dir select media feature settings only.",
+            ));
+        }
+        _ => Some(crate::paths::discover(&cwd).map_err(runtime)?),
+    };
+    match cli.feature.as_ref().unwrap() {
+        Feature::Config(op) => {
+            return match op {
+                RootConfigOp::Show => Ok(public_layout(layout.as_ref().unwrap())),
+                RootConfigOp::Init {
+                    env_root,
+                    data_root,
+                } => {
+                    let env_root = absolute(&cwd, env_root);
+                    let data_root = absolute(&cwd, data_root);
+                    let layout =
+                        crate::paths::configure(&cwd, &env_root, &data_root).map_err(runtime)?;
+                    fs::create_dir_all(&layout.env_root).map_err(runtime)?;
+                    fs::create_dir_all(&layout.data_root).map_err(runtime)?;
+                    Ok(public_layout(&layout))
+                }
+            };
+        }
+        Feature::Auth(op) => {
+            let layout = layout.as_ref().unwrap();
+            return match op {
+                AuthOp::Login {
+                    endpoint,
+                    client_id,
+                    resources,
+                    scopes,
+                    timeout,
+                    no_browser,
+                } => crate::auth::login(
+                    layout,
+                    crate::auth::LoginOptions {
+                        endpoint: endpoint.clone(),
+                        client_id: client_id.clone(),
+                        resources: resources.clone(),
+                        scopes: scopes.clone(),
+                        timeout: Duration::from_secs_f64(*timeout),
+                        no_browser: *no_browser,
+                    },
+                    cancel,
+                )
+                .map_err(runtime),
+                AuthOp::Status => crate::auth::status(layout).map_err(runtime),
+                AuthOp::Refresh { resource } => {
+                    crate::auth::refresh(layout, resource.as_deref(), cancel).map_err(runtime)
+                }
+                AuthOp::Logout { local_only } => {
+                    crate::auth::logout(layout, *local_only).map_err(runtime)
+                }
+            };
+        }
+        Feature::Db(op) => {
+            let root = &layout.as_ref().unwrap().data_root;
+            return match op {
+                DbOp::Status => crate::store::status(root).map_err(runtime),
+                DbOp::Check => crate::store::check(root).map_err(runtime),
+                DbOp::Migrate => {
+                    drop(crate::store::Store::open(root).map_err(runtime)?);
+                    crate::store::status(root).map_err(runtime)
+                }
+                DbOp::Backup { output } => {
+                    let output = output.as_ref().map(|p| absolute(&cwd, p));
+                    let file = crate::store::backup(root, output.as_deref()).map_err(runtime)?;
+                    Ok(json!({"status":"completed","backup":file}))
+                }
+                DbOp::Repair => crate::store::repair(root).map_err(runtime),
+                DbOp::Restore { source } => {
+                    crate::store::restore(root, &absolute(&cwd, source)).map_err(runtime)
+                }
+                DbOp::Clear { force } => crate::store::clear(root, *force).map_err(runtime),
+            };
+        }
+        _ => {}
+    }
+    let Some(Feature::ImageGenerator(feature)) = cli.feature.as_ref() else {
+        return Err(invalid("Choose a feature"));
+    };
+    if matches!(&feature.operation, Some(Operation::Config(ConfigOp::Setup))) {
+        return setup_interactively(&cli, &cwd);
+    }
+    let Some(Feature::ImageGenerator(feature)) = cli.feature else {
+        return Err(invalid("Choose a feature"));
+    };
     let operation = feature
         .operation
         .ok_or_else(|| invalid("Choose an operation; use bmcli ig --help"))?;
@@ -661,23 +902,30 @@ fn execute(cli: Cli, cancel: Arc<AtomicBool>, active_id: &mut Option<String>) ->
             let current = config::inspect(&cwd, cli.env_file.as_deref()).map_err(runtime)?;
             return Ok(json!({"status":"configured","env_file":current.env_file}));
         }
-        Operation::Config(ConfigOp::SetKey { stdin }) => {
+        Operation::Config(ConfigOp::SetKey { stdin, operation }) => {
             let key = read_api_key(stdin)?;
-            let path = config::set_key(&cwd, cli.env_file.as_deref(), &key).map_err(runtime)?;
+            let path = if let Some(operation) = operation {
+                config::set_key_for_operation(&cwd, &operation, &key)
+            } else {
+                config::set_key(&cwd, cli.env_file.as_deref(), &key)
+            }
+            .map_err(runtime)?;
             return Ok(
                 json!({"status":"configured","feature":"image-generator","env_file":path,"key_configured":true}),
             );
         }
         operation => operation,
     };
-    let settings = config::inspect(&cwd, cli.env_file.as_deref()).map_err(runtime)?;
+    let settings =
+        config::inspect_for_operation(&cwd, cli.env_file.as_deref(), operation_scope(&operation))
+            .map_err(runtime)?;
     let data = cli
         .data_dir
         .as_ref()
         .map(|p| absolute(&cwd, p))
         .unwrap_or_else(|| settings.data_dir.clone());
     match operation {
-        Operation::Config(ConfigOp::Show) => {
+        Operation::Config(ConfigOp::Show { .. }) => {
             let mut value = settings.public_json();
             value["data_dir"] = json!(data);
             Ok(value)
@@ -739,6 +987,12 @@ fn execute(cli: Cli, cancel: Arc<AtomicBool>, active_id: &mut Option<String>) ->
             {
                 return Err(invalid("Unsupported or damaged request manifest"));
             }
+            let settings = config::inspect_for_operation(
+                &cwd,
+                cli.env_file.as_deref(),
+                Some(manifest_scope(&manifest)),
+            )
+            .map_err(runtime)?;
             if manifest.base_url != settings.base_url
                 || manifest.image_model != settings.image_model
             {
@@ -792,7 +1046,10 @@ fn execute(cli: Cli, cancel: Arc<AtomicBool>, active_id: &mut Option<String>) ->
                 .output_dir
                 .as_ref()
                 .map(|p| absolute(&cwd, p))
-                .unwrap_or_else(|| data.join("outputs"));
+                .unwrap_or_else(|| {
+                    data.join(manifest_task_scope(t.kind, t.batch))
+                        .join("outputs")
+                });
             let spec = json!({"feature":"image-generator","kind":t.kind,"batch":t.batch,"jobs":t.jobs,"sources":sources,"base_url":settings.base_url,"image_model":settings.image_model,"output_dir":output});
             let manifest = Manifest {
                 version: 2,
@@ -922,6 +1179,67 @@ where
             return exit;
         }
     };
+    let no_action = cli.feature.is_none()
+        || matches!(
+            &cli.feature,
+            Some(Feature::ImageGenerator(ImageGenerator { operation: None }))
+        );
+    if no_action {
+        let cwd = match std::env::current_dir() {
+            Ok(cwd) => cwd,
+            Err(_) => {
+                eprintln!("Cannot determine current directory");
+                return 1;
+            }
+        };
+        let state = startup_status(&cli, &cwd);
+        if json_output {
+            return match state {
+                Ok(value) => {
+                    let missing = value["status"] == "needs-configuration";
+                    println!("{value}");
+                    if missing { 1 } else { 0 }
+                }
+                Err(_) => {
+                    println!(
+                        "{}",
+                        json!({"status":"failed","error":{"code":"CONFIGURATION_ERROR","message":"Cannot load configuration. Run bmcli config show or inspect the selected .env files."},"next_command":"bmcli setup"})
+                    );
+                    1
+                }
+            };
+        }
+        if state
+            .as_ref()
+            .is_ok_and(|value| value["status"] == "needs-configuration")
+            && std::io::stdin().is_terminal()
+            && std::io::stdout().is_terminal()
+            && std::io::stderr().is_terminal()
+        {
+            return match setup_interactively(&cli, &cwd) {
+                Ok(value) => {
+                    display(&value);
+                    0
+                }
+                Err(error) => {
+                    eprintln!("Error: {}", error.message);
+                    error.exit
+                }
+            };
+        }
+        if state
+            .as_ref()
+            .is_ok_and(|value| value["status"] == "needs-configuration")
+        {
+            eprintln!(
+                "Configuration is incomplete. Run bmcli setup in a terminal to choose env/data roots, or use bmcli config init --env-root PATH --data-root PATH and bmcli ig config init."
+            );
+        } else if state.is_err() {
+            eprintln!(
+                "Cannot load configuration. Inspect the selected .env files or run bmcli config show."
+            );
+        }
+    }
     if cli.feature.is_none() {
         let _ = Cli::command().print_help();
         println!();
@@ -959,9 +1277,33 @@ where
     let cancel = Arc::new(AtomicBool::new(false));
     let signal = cancel.clone();
     let _ = ctrlc::set_handler(move || signal.store(true, Ordering::SeqCst));
-    let redaction = std::env::current_dir()
-        .ok()
-        .and_then(|cwd| config::inspect(&cwd, cli.env_file.as_deref()).ok());
+    let redaction = std::env::current_dir().ok().and_then(|cwd| {
+        let Some(Feature::ImageGenerator(feature)) = &cli.feature else {
+            return None;
+        };
+        let operation = feature.operation.as_ref()?;
+        let scope = if let Operation::Resume(args) = operation {
+            valid_id(&args.id, false).ok()?;
+            let current = config::inspect(&cwd, cli.env_file.as_deref()).ok()?;
+            let data = cli
+                .data_dir
+                .as_ref()
+                .map(|p| absolute(&cwd, p))
+                .unwrap_or(current.data_dir);
+            let manifest: Manifest = serde_json::from_value(
+                read_json(
+                    &data.join("requests").join(format!("{}.json", args.id)),
+                    4 * 1024 * 1024,
+                )
+                .ok()?,
+            )
+            .ok()?;
+            Some(manifest_scope(&manifest))
+        } else {
+            operation_scope(operation)
+        };
+        config::inspect_for_operation(&cwd, cli.env_file.as_deref(), scope).ok()
+    });
     let mut id = None;
     match execute(cli, cancel.clone(), &mut id) {
         Ok(value) => {
@@ -984,8 +1326,12 @@ where
         Err(error) => {
             let interrupted = cancel.load(Ordering::SeqCst);
             let message = if interrupted {
-                "Stopped local waiting; the remote task may continue. Resume using the same ID."
-                    .into()
+                if id.is_some() {
+                    "Stopped local waiting; the remote task may continue. Resume using the same ID."
+                        .into()
+                } else {
+                    "Operation interrupted locally; no successful completion was assumed.".into()
+                }
             } else {
                 redaction
                     .as_ref()

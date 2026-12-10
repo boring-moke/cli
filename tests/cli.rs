@@ -56,7 +56,7 @@ impl Fixture {
         let root = self.config_home();
         #[cfg(target_os = "macos")]
         let root = root.join("Library/Application Support");
-        root.join("boring-moke-cli/image-generator").join(name)
+        root.join("boring-moke-cli/env/image-generator").join(name)
     }
     fn write(&self, name: &str, bytes: impl AsRef<[u8]>) {
         let path = self.path(name);
@@ -124,6 +124,193 @@ fn invalid(result: &Response) {
 }
 
 #[test]
+fn startup_without_a_terminal_reports_missing_paths_without_creating_configuration() {
+    let f = Fixture::new();
+    fs::remove_file(f.path(".env")).unwrap();
+    for args in [vec!["--json"], vec!["ig", "--json"]] {
+        let result = f.run(&args);
+        assert_eq!(result.code, 1);
+        let value = result.value();
+        assert_eq!(value["status"], "needs-configuration");
+        assert_eq!(value["missing_env"], true);
+        assert_eq!(value["next_command"], "bmcli setup");
+        assert!(!f.path(".env").exists());
+    }
+    for args in [
+        vec!["setup", "--json"],
+        vec!["ig", "config", "setup", "--json"],
+    ] {
+        invalid(&f.run(&args));
+        assert!(!f.path(".env").exists());
+    }
+}
+
+#[test]
+fn global_roots_are_persisted_once_and_used_from_unrelated_directories() {
+    let f = Fixture::new();
+    let env = f.path("custom env root");
+    let data = f.path("custom data root");
+    let initialized = f.run(&[
+        "config",
+        "init",
+        "--env-root",
+        env.to_str().unwrap(),
+        "--data-root",
+        data.to_str().unwrap(),
+        "--json",
+    ]);
+    success(&initialized);
+    let current = f.run(&["config", "show", "--json"]);
+    success(&current);
+    assert_eq!(
+        Path::new(current.value()["env_root"].as_str().unwrap()),
+        env
+    );
+    assert_eq!(
+        Path::new(current.value()["data_root"].as_str().unwrap()),
+        data
+    );
+    success(&f.run(&["ig", "config", "init", "--json"]));
+    assert!(env.join("image-generator/.env").is_file());
+    fs::create_dir_all(f.path("different-project")).unwrap();
+    let result = response(
+        f.command(SHORT, &["ig", "config", "show", "--json"])
+            .current_dir(f.path("different-project"))
+            .output()
+            .unwrap(),
+    );
+    success(&result);
+    assert_eq!(
+        Path::new(result.value()["data_dir"].as_str().unwrap()),
+        data.join("image-generator")
+    );
+    let repeated = f.run(&[
+        "config",
+        "init",
+        "--env-root",
+        "replacement",
+        "--data-root",
+        "replacement",
+        "--json",
+    ]);
+    assert_ne!(repeated.code, 0);
+    assert_eq!(
+        f.run(&["config", "show", "--json"]).value()["env_root"],
+        current.value()["env_root"]
+    );
+}
+
+#[test]
+fn secondary_configuration_is_inherited_and_resume_uses_the_original_operation_scope() {
+    let f = Fixture::new();
+    f.write(
+        "generate/.env",
+        "BMCLI_BASE_URL=https://secondary.example.test\nBMCLI_IMAGE_MODEL=secondary-model\n",
+    );
+    let show = f.run(&["ig", "config", "show", "--operation", "generate", "--json"]);
+    success(&show);
+    assert_eq!(show.value()["env_files"].as_array().unwrap().len(), 2);
+    assert_eq!(show.value()["image_model"], "secondary-model");
+    let preview = f.run(&[
+        "ig",
+        "generate",
+        "--prompt",
+        "cat",
+        "--request-id",
+        "scoped-resume",
+        "--dry-run",
+        "--json",
+    ]);
+    success(&preview);
+    let manifest = preview.value()["manifest"].clone();
+    assert_eq!(manifest["base_url"], "https://secondary.example.test");
+    assert_eq!(manifest["image_model"], "secondary-model");
+    assert_eq!(
+        Path::new(manifest["output_dir"].as_str().unwrap()),
+        f.path("data/generate/outputs")
+    );
+    f.write("data/requests/scoped-resume.json", manifest.to_string());
+    let resumed = f.run(&["ig", "resume", "scoped-resume", "--dry-run", "--json"]);
+    success(&resumed);
+    assert_eq!(resumed.value()["manifest"], manifest);
+    let explicit = f.run(&[
+        "ig",
+        "config",
+        "show",
+        "--env-file",
+        f.path(".env").to_str().unwrap(),
+        "--json",
+    ]);
+    success(&explicit);
+    assert_eq!(explicit.value()["base_url"], "https://api.example.test");
+}
+
+#[test]
+fn secondary_key_command_creates_only_an_override_and_preserves_the_primary_key() {
+    let f = Fixture::new();
+    f.set_key("PRIMARY_DUMMY_KEY");
+    let original = fs::read(f.path(".env")).unwrap();
+    let result = f.input(
+        &[
+            "ig",
+            "config",
+            "set-key",
+            "--operation",
+            "edit",
+            "--stdin",
+            "--json",
+        ],
+        b"SECONDARY_DUMMY_KEY\n",
+    );
+    success(&result);
+    assert!(!result.stdout.contains("SECONDARY_DUMMY_KEY"));
+    assert_eq!(fs::read(f.path(".env")).unwrap(), original);
+    let secondary = fs::read_to_string(f.path("edit/.env")).unwrap();
+    assert!(!secondary.contains("BMCLI_DATA_DIR"));
+    success(&f.run(&["ig", "config", "show", "--operation", "edit", "--json"]));
+    invalid(&f.run(&[
+        "ig",
+        "config",
+        "show",
+        "--operation",
+        "edit",
+        "--env-file",
+        "other.env",
+        "--json",
+    ]));
+}
+
+#[test]
+fn database_management_requires_explicit_clear_and_never_removes_env_or_media() {
+    let f = Fixture::new();
+    let original = fs::read(f.path(".env")).unwrap();
+    f.write("data/outputs/keep.txt", "user media remains");
+    let before = f.run(&["db", "status", "--json"]);
+    success(&before);
+    assert_eq!(before.value()["exists"], false);
+    success(&f.run(&["db", "migrate", "--json"]));
+    success(&f.run(&["db", "check", "--json"]));
+    let refused = f.run(&["db", "clear", "--json"]);
+    assert_ne!(refused.code, 0);
+    let backup = f.run(&["db", "backup", "--json"]);
+    success(&backup);
+    assert!(Path::new(backup.value()["backup"].as_str().unwrap()).is_file());
+    success(&f.run(&["db", "clear", "--force", "--json"]));
+    success(&f.run(&[
+        "db",
+        "restore",
+        "--from",
+        backup.value()["backup"].as_str().unwrap(),
+        "--json",
+    ]));
+    assert_eq!(fs::read(f.path(".env")).unwrap(), original);
+    assert_eq!(
+        fs::read_to_string(f.path("data/outputs/keep.txt")).unwrap(),
+        "user media remains"
+    );
+}
+
+#[test]
 fn both_native_binaries_show_root_help_feature_registration_and_version() {
     let f = Fixture::new();
     for binary in [SHORT, LONG] {
@@ -136,7 +323,7 @@ fn both_native_binaries_show_root_help_feature_registration_and_version() {
         }
         let version = f.run_binary(binary, &["--version"]);
         success(&version);
-        assert!(version.stdout.contains("0.2.0"));
+        assert!(version.stdout.contains(env!("CARGO_PKG_VERSION")));
     }
 }
 
@@ -213,7 +400,7 @@ fn old_top_level_commands_and_unknown_alias_operations_are_structured_argument_f
     for args in [
         vec!["image", "generate", "--json"],
         vec!["video", "generate", "--json"],
-        vec!["config", "show", "--json"],
+        vec!["config", "legacy-setting", "--json"],
         vec!["ig", "unknown-operation", "--json"],
     ] {
         invalid(&f.run(&args));

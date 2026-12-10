@@ -110,15 +110,15 @@ pub fn validate(kind: &str, input: &Value, image_model: &str) -> Result<()> {
             text(input, "input_reference", 8000)?;
         }
     } else {
-        if let Some(model) = input.get("model") {
-            if model.as_str() != Some(image_model) {
-                bail!("图片模型必须与配置一致。");
-            }
+        if let Some(model) = input.get("model")
+            && model.as_str() != Some(image_model)
+        {
+            bail!("图片模型必须与配置一致。");
         }
-        if let Some(n) = input.get("n") {
-            if n.as_u64().filter(|n| (1..=10).contains(n)).is_none() {
-                bail!("n 必须是 1–10 的整数。");
-            }
+        if let Some(n) = input.get("n")
+            && n.as_u64().filter(|n| (1..=10).contains(n)).is_none()
+        {
+            bail!("n 必须是 1–10 的整数。");
         }
         image_size(input.get("size").and_then(Value::as_str).unwrap_or("auto"))?;
         if input.get("size").is_some_and(|s| !s.is_string()) {
@@ -128,10 +128,10 @@ pub fn validate(kind: &str, input: &Value, image_model: &str) -> Result<()> {
             ("quality", &["auto", "low", "medium", "high"][..]),
             ("format", &["png", "jpeg", "webp"][..]),
         ] {
-            if let Some(value) = input.get(key) {
-                if !value.as_str().is_some_and(|s| choices.contains(&s)) {
-                    bail!("{key} 无效。");
-                }
+            if let Some(value) = input.get(key)
+                && !value.as_str().is_some_and(|s| choices.contains(&s))
+            {
+                bail!("{key} 无效。");
             }
         }
         if kind == "edit" {
@@ -580,12 +580,12 @@ impl Service {
                 file.name = "mask".into();
                 files.push(file);
             }
-        } else if kind == "video" {
-            if let Some(value) = input.get("input_reference").and_then(Value::as_str) {
-                let mut file = self.source(value, false, deadline)?;
-                file.name = "input_reference".into();
-                files.push(file);
-            }
+        } else if kind == "video"
+            && let Some(value) = input.get("input_reference").and_then(Value::as_str)
+        {
+            let mut file = self.source(value, false, deadline)?;
+            file.name = "input_reference".into();
+            files.push(file);
         }
         Ok(files)
     }
@@ -707,10 +707,10 @@ impl Service {
         let file = self.config.data_dir.join("jobs").join(format!("{id}.json"));
         let expected = self.task_fingerprint(kind, input);
         let mut journal = read_json(&file)?;
-        if let Some(record) = &journal {
-            if record["fingerprint"].as_str() != Some(&expected) {
-                bail!("任务 ID 已用于不同参数、模型、账户或服务地址。");
-            }
+        if let Some(record) = &journal
+            && record["fingerprint"].as_str() != Some(&expected)
+        {
+            bail!("任务 ID 已用于不同参数、模型、账户或服务地址。");
         }
         if let Some(record) = journal.as_mut() {
             match record["state"].as_str() {
@@ -997,10 +997,10 @@ impl Service {
         let expected = fingerprint(
             &json!({"kind":kind,"jobs":jobs,"image_model":if kind=="video"{Value::Null}else{json!(self.config.image_model)},"endpoint":self.config.base_url,"credential":digest(self.config.api_key.as_bytes())}),
         );
-        if let Some(previous) = read_json(&file)? {
-            if previous["fingerprint"].as_str() != Some(&expected) {
-                bail!("批次 ID 已用于不同参数、模型、账户或服务地址。");
-            }
+        if let Some(previous) = read_json(&file)?
+            && previous["fingerprint"].as_str() != Some(&expected)
+        {
+            bail!("批次 ID 已用于不同参数、模型、账户或服务地址。");
         }
         let deadline = Instant::now() + self.config.timeout;
         let mut prepared = Vec::new();

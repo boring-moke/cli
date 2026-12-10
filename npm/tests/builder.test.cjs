@@ -19,8 +19,8 @@ function temporary(t) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
-function build(output, target = 'x86_64-pc-windows-msvc', extras = []) {
-  return spawnSync(process.execPath, [script, '--target', target, '--binary', nativeBinary, '--output-dir', output, ...extras],
+function build(output, target = 'x86_64-pc-windows-msvc', extras = [], selectedBinary = nativeBinary) {
+  return spawnSync(process.execPath, [script, '--target', target, '--binary', selectedBinary, '--output-dir', output, ...extras],
     { cwd: repo, encoding: 'utf8', windowsHide: true, timeout: 10000 });
 }
 
@@ -48,6 +48,14 @@ test('platform builder rejects relabeling a real Windows artifact as a Linux ELF
   assert.equal(result.status, 1);
   assert.match(result.stderr, /ELF/);
   assert.deepEqual(fs.readdirSync(output), []);
+});
+
+test('platform builder rejects a matching-architecture executable whose version is not the CLI release', {skip: process.platform !== 'win32' || process.arch !== 'x64'}, t => {
+  const output=temporary(t);
+  const result=build(output,'x86_64-pc-windows-msvc',[],process.execPath);
+  assert.equal(result.status,1);
+  assert.match(result.stderr,/version does not match/);
+  assert.deepEqual(fs.readdirSync(output),[]);
 });
 
 test('platform builder refuses to overwrite a completed platform package', { skip: !available }, t => {

@@ -1,8 +1,23 @@
 # 更新记录
 
+## 0.2.1 — 准备中，尚未发布
+
+- TTY首次运行与显式setup选择全局env/data根；非TTY/JSON/MCP/帮助/版本/dry-run不自动交互。
+- 全局appHome/.env保存两根和公开Logto参数，一级功能与二级动作媒体覆盖；动作禁止DATA_DIR。
+- 功能共享请求索引，按动作保存outputs；显式--env-file保持独立单文件。
+- Native公共客户端DeviceFlow登录、脱敏状态、按resource刷新与退出；无AppSecret。
+- 全局SQLite会话库与v2迁移、备份、检查、修复、恢复和显式清空。
+- 源码MSRV升为Rust1.89；原生分发运行仍不需要Rust。
+- 本地Rust165项通过（116模块、38CLI、11MCP），Clippy -D warnings与release构建通过；npm20通过、1项Windows上的POSIX检查跳过。
+- 用户本人真实DeviceFlow登录成功，两个resource往返刷新均验签和audience通过，refresh token持久轮换；会话库schema2、integrity ok。
+- 隔离profile的无参数TTY引导成功选择并保存两根，Key留空，无媒体请求。
+- scope仅openid/profile/offline_access，未调用受保护MCP业务API，未执行真实logout撤销，保留用户登录。
+- stdout重定向门控实测及多平台新CI待完成；0.2.1尚未发布。
+
+
 ## 0.2.0 — 2026-12-11
 
-首次 npm 分发版本；crates.io 尚未发布。
+npm 主包与四个平台包 0.2.0 已于 2026-12-11 发布；crates.io、GitHub Releases、winget、Homebrew 尚未上架。
 
 - Rust 原生核心，提供 `bmcli` 与 `boring-moke-cli`。
 - 根命令、一级 `image-generator/ig` 与五项媒体动作。
@@ -16,3 +31,6 @@
 - npm 薄启动器和平台包、Cargo 源码包、MIT OR Apache-2.0 双许可。
 - 发布产物排除实际配置、Key、任务记录与媒体日志。
 - 模板服务与模型本轮未真实联调，不新增网络或收费媒体调用。
+
+- 四平台原生构建及五个 npm tgz 审计通过；ARM 工作流容量重试未改变功能源码。
+- Windows CI 产物离线安装与真实注册表在线安装的 CLI / 配置 / MCP smoke 均通过；五包公开 SRI 与 CI 产物一致。

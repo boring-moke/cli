@@ -1,4 +1,6 @@
-# BoringMokeCli 使用手册
+# BoringMokeCli 0.2.1 使用手册
+
+**本版正在准备，尚未发布；新功能测试与真实云登录结果待完成。** 0.2.0的正式发布记录单独保留。
 
 ## 1. 入口与安装
 
@@ -10,57 +12,77 @@
 .\bmcli.exe ig generate --help
 ```
 
-注册表包尚未上传。发布成功后可使用 `npm i -g boring-moke-cli` 或 `cargo install boring-moke-cli --locked`。完整安装及平台范围见 [DISTRIBUTION.md](DISTRIBUTION.md)。
+npm正式版0.2.0已发布并验证。0.2.1发布后可安装 `boring-moke-cli@0.2.1`；crates.io尚未发布。源码构建需Rust1.89+，预编译程序运行无需Rust。完整安装及平台范围见 [DISTRIBUTION.md](DISTRIBUTION.md)。
 
-## 2. 单一 .env 与隐藏写入 Key
+## 2. 首次引导与配置层级
 
-默认选择用户配置目录中的一个 `.env`，不会自动读取当前工作目录下的文件：
+本文为 **0.2.1 准备版，尚未发布**。TTY 终端执行 `bmcli` 或 `bmcli ig` 且无动作时，配置或数据缺失会启动引导；也可显式 `bmcli setup` 或 `bmcli ig config setup`。已有配置不覆盖。
 
-| 系统 | 默认文件 |
-| --- | --- |
-| Windows | `%APPDATA%\boring-moke-cli\image-generator\.env` |
-| macOS | `$HOME/Library/Application Support/boring-moke-cli/image-generator/.env` |
-| Linux | `${XDG_CONFIG_HOME:-$HOME/.config}/boring-moke-cli/image-generator/.env` |
+非 TTY、JSON、MCP、帮助、版本和 dry-run 不自动交互。缺配置时返回可操作信息与 `nextCommand`。自动化可明确指定两根：
 
-首次使用推荐：
+```powershell
+bmcli config init --env-root D:\bmcli\env --data-root D:\bmcli\data
+bmcli config show --json
+```
+
+### 全局文件
+
+appHome 在 Windows 为 `%APPDATA%\boring-moke-cli`，macOS 为 `$HOME/Library/Application Support/boring-moke-cli`，Linux 为 `${XDG_CONFIG_HOME:-$HOME/.config}/boring-moke-cli`。全局 `appHome/.env` 只有两根和公开登录设置：
+
+```dotenv
+BMCLI_ENV_ROOT=env
+BMCLI_DATA_ROOT=data
+BMCLI_LOGTO_ENDPOINT=https://oss.mokeaigc.ai
+BMCLI_LOGTO_CLIENT_ID=999laljqgfahhh7wi1sns
+BMCLI_LOGTO_RESOURCE="https://www.mokeaigc.ai/mcp https://www.mokeaigc.com/mcp"
+```
+
+相对根基于全局文件父目录，默认 appHome/env 与 appHome/data。公开 Client ID 和 resource 不是秘密，不配置 App Secret。会话令牌存全局 SQLite。
+
+### 功能与动作设置
+
+功能文件 `envRoot/image-generator/.env`：
+
+```dotenv
+BMCLI_BASE_URL=https://api.ccimz.com
+BMCLI_API_KEY=
+BMCLI_IMAGE_MODEL=gpt-image-2-c
+BMCLI_DATA_DIR=
+```
+
+一级 DATA_DIR 为空时继承 `dataRoot/image-generator`，相对值基于该功能文件父目录。可选二级文件 `envRoot/image-generator/<operation>/.env` 覆盖 Key、地址、模型；二级禁止 DATA_DIR。动作规范名为 generate/edit/batch/video/video-batch，ig 与完整功能名归一化。
 
 ```sh
 bmcli ig config set-key
 bmcli ig config show --json
 ```
 
-`config set-key` 要求在本机终端隐藏输入 Key，输入不回显。文件不存在时自动创建默认地址模板；文件已存在时只修改 `BMCLI_API_KEY`，保留其他配置。`--json` 的结果不会回传密钥。
+set-key 隐藏输入，缺失文件创建模板，已有文件只修改 Key。自动化用 `config set-key --stdin --json`，宿主写入单行后关闭输入；Key 不进 argv 或结果。`ig config init` 仍为空 Key 模板且拒绝覆盖。
 
-自动化可用 `bmcli ig config set-key --stdin --json`，由宿主安全地向子进程 stdin 写入一行 Key（可带末尾换行）并关闭输入。不要把 Key 当作命令参数或聊天内容。交互隐藏输入需要终端，自动化使用 `--stdin`。
+### 独立单文件模式
 
-`config init` 仍用于创建空 Key 模板，不联网、不索取密钥，已存在时拒绝覆盖：
-
-```dotenv
-BMCLI_BASE_URL=https://api.ccimz.com
-BMCLI_API_KEY=
-BMCLI_IMAGE_MODEL=gpt-image-2-c
-BMCLI_DATA_DIR=.bmcli-data
-```
-
-只有这四个配置键。`BMCLI_DATA_DIR` 的相对值以所选 `.env` 父目录为基准，媒体默认在其 `outputs/`。本次调用可用 `--data-dir` 另选数据位置，恢复时保持一致。
-
-### 显式项目文件
-
-全局 `--env-file PATH` 选定另一份文件，相对路径基于命令 cwd。已有项目文件不会自动迁移 Key，继续使用时明确指定：
+显式 `--env-file PATH` 不合并全局派生的功能/动作层级。相对文件基于 cwd，继续允许四媒体键，相对 DATA_DIR 基于该文件父目录。已有真实配置不自动迁移，自定义文件后续继续传入：
 
 ```powershell
-bmcli --env-file D:\projects\BoringMokeCli\.env ig config show --json
-bmcli --env-file D:\projects\BoringMokeCli\.env ig config set-key
 bmcli --env-file D:\projects\BoringMokeCli\.env ig generate --prompt "一只猫" --dry-run --json
 ```
 
-默认文件尚未创建时，本地预览和配置查看允许非秘密默认值；需要密钥的操作仍失败。显式选定文件不存在时，普通查看或执行会报错；`config init` 和 `config set-key` 可以创建它。
+配置与数据实际文件不发布，只发布无秘密模板。dotenv 最大64KiB，支持 BOM、CRLF、注释、单双引号；未知/重复字段与非法格式报错，不做变量展开。模板服务和模型本轮未真实联调。完整布局见 [CONFIGURATION.md](CONFIGURATION.md)。
 
-`.env-sample` 可发布，真实配置仅本地保存，不进入 Git、Cargo 或 npm 包。`config show` 返回脱敏设置。不要在批次 JSON、MCP 配置或工具参数中填写 Key。
+## 2.1 云端登录与数据库
 
-文件最大 64 KiB，支持 UTF-8 BOM、CRLF、空行、整行注释与单双引号值。未引号值可在空白后的 `#` 添加行尾注释。重复键、未知键和无效格式报错；不支持 export、多行值或变量展开，Key 不得有控制字符。
+```sh
+bmcli auth login
+bmcli auth status --json
+bmcli auth refresh
+bmcli auth logout
+bmcli db status --json
+bmcli db check --json
+```
 
-API 地址接受 HTTPS 根地址或 `/v1`，不得含账号、查询参数或片段。模板服务和模型的实际兼容性、权限与效果本轮未真实验证。
+Native Device Flow 没有 App Secret，默认请求两个 resource 并先取得首个 resource token；切换资源时 `auth refresh --resource URL`，每个 token audience 分别验证。默认退出尝试远端撤销，失败不声称远端已退出。`--local-only` 仅清本地会话。
+
+会话在 `dataRoot/bmcli.sqlite3`，不受功能 DATA_DIR 或 `--data-dir` 影响。数据库提供 migrate、backup、repair、restore、clear --force，升级前备份、事务和未来版本保护，不以清空假称修复。新登录与迁移验证尚待完成。详见 [AUTH.md](AUTH.md)、[DATABASE.md](DATABASE.md)。
 
 ## 3. 命令和共用选项
 
@@ -79,7 +101,7 @@ API 地址接受 HTTPS 根地址或 `/v1`，不得含账号、查询参数或片
 
 | 选项 | 说明 |
 | --- | --- |
-| `--env-file PATH` | 全局配置文件路径；默认用户配置目录中的 `.env`，相对参数基于 cwd |
+| `--env-file PATH` | 全局配置文件路径；显式独立单文件；不合并层级，相对参数基于 cwd |
 | `--json` | 单次 CLI 操作的结果 JSON 写 stdout，提示写 stderr |
 | `--data-dir DIR` | 本次调用的数据目录；恢复时保持一致 |
 | `--request-id ID` | 生成操作的稳定标识；省略时自动创建 |
@@ -181,7 +203,7 @@ Ctrl+C 请求停止本地等待；同步 HTTP 可能要等响应或请求超时�
 
 `doctor` 检查本地设置，`doctor --check-api` 额外执行只读 `GET /v1/models`。模型列表成功不证明生成权限、额度或视频效果。本轮没有新服务密钥，不执行真实网络验证。
 
-默认数据位置为 `.env` 所在目录的 `.bmcli-data/`，含 `requests/`、`jobs/`、`batches/`、`locks/` 和 `outputs/`。日志可能含提示词、文件路径、临时 URL 或 Base64 响应，按项目数据管理；`.env` 包含本机秘密，不能发布。
+默认媒体数据为 `dataRoot/image-generator/`，共享 requests/jobs/batches/locks，动作输出分别保存到 <operation>/outputs；全局SQLite为dataRoot/bmcli.sqlite3。日志可能含提示词、文件路径、临时 URL 或 Base64 响应，按项目数据管理；`.env` 包含本机秘密，不能发布。
 
 | 问题 | 处理 |
 | --- | --- |

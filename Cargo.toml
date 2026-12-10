@@ -1,8 +1,8 @@
 [package]
 name = "boring-moke-cli"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 description = "BoringMokeCli: extensible native CLI with image-generator media workflows"
 repository = "https://github.com/boring-moke/cli"
 homepage = "https://github.com/boring-moke/cli"
@@ -13,10 +13,10 @@ readme = "README.md"
 keywords = ["cli", "image-generation", "video", "automation"]
 categories = ["command-line-utilities", "multimedia::images", "multimedia::video"]
 include = [
-    "src/**/*.rs", "tests/**/*.rs", "examples/*.json", "examples/*.txt",
+    "src/**/*.rs", "tests/**/*.rs", "examples/*.json", "examples/*.txt", "examples/*.env-sample",
     "/.env-sample",
     "/Cargo.toml", "/Cargo.lock", "/README.md", "/CHANGELOG.md", "/LICENSE-*", "/THIRD_PARTY_NOTICES.md",
-    "docs/USAGE.md", "docs/COMMANDS.md", "docs/ARCHITECTURE.md", "docs/DISTRIBUTION.md", "docs/PUBLISHING.md", "docs/AI-INTEGRATION.md", "docs/MCP.md",
+    "docs/USAGE.md", "docs/COMMANDS.md", "docs/ARCHITECTURE.md", "docs/DISTRIBUTION.md", "docs/PUBLISHING.md", "docs/AI-INTEGRATION.md", "docs/MCP.md", "docs/CONFIGURATION.md", "docs/AUTH.md", "docs/DATABASE.md",
 ]
 default-run = "bmcli"
 
@@ -39,8 +39,10 @@ clap = { version = "4.5", features = ["derive"] }
 ctrlc = "3.4"
 fs2 = "0.4"
 hex = "0.4"
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "multipart", "rustls-tls"] }
 rpassword = "7.5"
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "backup"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
