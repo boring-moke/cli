@@ -1,24 +1,24 @@
 # 0.2.1 构建与分发
 
-**0.2.1本地与四平台CI通过；npm发布及在线安装验证待完成。** npm0.2.0主包和四个平台包已完成发布、SRI与真实在线安装验收；它们不包含本版新增能力。crates.io、GitHub Releases、winget、Homebrew尚未发布或上架。
+**0.2.1本地与四平台CI通过；npm五包发布、注册表核对和真实在线安装验收均已通过。** npm0.2.0主包和四个平台包已完成发布、SRI与真实在线安装验收；它们不包含本版新增能力。crates.io、GitHub Releases、winget、Homebrew尚未发布或上架。
 
 ## 安装方式
 
 | 渠道 | 要求 | 0.2.1状态 |
 | --- | --- | --- |
-| npm薄启动器 | Node.js22+，无需Cargo | 构建/测试/包审计通过，待npm发布回执及注册表安装验证 |
+| npm薄启动器 | Node.js22+，无需Cargo | 0.2.1已发布，registry元数据、tarball/SRI及真实在线安装通过 |
 | 原生二进制 | 匹配OS/CPU与系统条件，无需Rust或Node.js | 四目标产物审计通过，Windows离线安装smoke通过 |
 | 源码构建/本地Cargo安装 | Rust1.89+及平台链接工具 | 本地与四目标CI编译通过；MSRV为源码声明 |
 | crates.io源码安装 | Rust/Cargo与平台链接工具 | 尚未发布 |
 
-0.2.1发布后：
+npm安装：
 
 ```sh
 npm install -g boring-moke-cli@0.2.1 --include=optional
 npx --yes boring-moke-cli@0.2.1 ig --help
 ```
 
-已发布0.2.0可固定安装验证旧版。不要将准备版的安装示例作为注册表已上架证据。
+npm latest为0.2.1；0.2.0仍可固定版本安装，以复现旧版。
 
 npm主包精确匹配同版本平台可选依赖，不使用postinstall、运行时下载或用户本机Cargo编译。安装时由npm获取平台程序，省略optional会使程序缺失。
 
@@ -54,4 +54,4 @@ Cargo从注册表安装不读取项目级.cargo/config.toml；因此本地或预
 
 TTY初次缺配置/数据可引导；非TTY/JSON/MCP/帮助/版本/dry-run不自动交互。MCP默认保留层级；独立文件需显式传入。详见 [配置](CONFIGURATION.md)、[数据库](DATABASE.md)、[MCP](MCP.md)。
 
-CI只构建、测试和上传工件，实际发布另行执行。0.2.0正式验收见 [PUBLISHING.md](PUBLISHING.md)，0.2.1已完成验证、发布待确认项与历史事实在完整源码docs/TESTING.md中分开记录。
+CI只构建、测试和上传工件，实际发布另行执行。0.2.0正式验收见 [PUBLISHING.md](PUBLISHING.md)，0.2.1完整发布验收与历史事实在完整源码docs/TESTING.md中分开记录。

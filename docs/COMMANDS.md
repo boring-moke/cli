@@ -1,6 +1,6 @@
 # 0.2.1 命令规划
 
-**0.2.1本地与四平台CI通过；npm发布和注册表安装验证待完成。** 参数以该版 `--help` 为准，证据见测试与发布记录。两个根命令 `bmcli` / `boring-moke-cli` 等价，功能 `image-generator` / `ig` 规范化为同一目录。
+**0.2.1本地与四平台CI通过；npm五包发布、注册表核对和真实在线安装验收均已通过。** 参数以该版 `--help` 为准，证据见测试与发布记录。两个根命令 `bmcli` / `boring-moke-cli` 等价，功能 `image-generator` / `ig` 规范化为同一目录。
 
 ```text
 bmcli

@@ -1,6 +1,6 @@
-# 发布记录与0.2.1准备
+# 发布与验收记录
 
-## 0.2.1：四平台验收完成，等待npm发布回执
+## 0.2.1：五包发布与注册表安装验收通过
 
 当前源码版本0.2.1，MSRV为Rust1.89。[CI48643095574](https://github.com/boring-moke/cli/actions/runs/48643095574) 对应 [3280797](https://github.com/boring-moke/cli/commit/3280797)，Windows/Linux/macOS arm64/macOS x64全部测试、release构建和打包成功。
 
@@ -8,7 +8,19 @@ Windows Rust165通过，三个Unix目标各173通过；npm Windows20通过1跳�
 
 真实用户Device Flow登录及两个resource往返刷新验签/audience验证成功，RT轮换持久化；SQLite实际用户库schema2、integrity ok。未执行真实logout、受保护业务API或媒体收费调用。
 
-**npm0.2.1发布命令已启动，但五包成功回执、公开registry SRI和真实在线安装验收尚待确认。** 安装示例仍是发布后的用法，不提前声明已上架。本次npmREADME和tgz已冻结，不修改已打出的产物。详细测试见完整源码docs/TESTING.md。
+**npm主包与四个平台包0.2.1全部发布成功，发布账户rytesa，latest为0.2.1。** 五包公开元数据、真实tarball GET、SRI与SHA-256均匹配审计后的CI产物。全新prefix/cache从官方registry安装成功（增加主包与匹配平台包2项），双入口版本及配置层级、异cwd、动作输出、MCP五工具、隔离未登录状态和SQLite v2迁移/check smoke均通过。
+
+用户全局npm安装也已成功，显式bmcli.cmd和boring-moke-cli.cmd均为0.2.1，npm全局列表确认一致。原有Cargo原生0.2.1保持PATH优先且已验证；新npm入口的auth status确认原有认证会话保留，未打印令牌或身份信息。npmREADME及已上传tgz保持冻结。
+
+### 维护者直接发布与手动认证
+
+本次使用 npm 12.2.3 直接发布，由账户本人通过链接验证。对审计后的新版本 tgz，在具备 TTY 的终端使用：
+
+```sh
+npm publish ./audited-package.tgz --access public --otp= --auth-type=web --browser=false
+```
+
+`--otp=` 是显式空值，`--auth-type=web` 选择手动链接认证，`--browser=false` 禁止自动启动浏览器。按 npm 提示由本人完成认证；仓库与发布产物不保存实际认证链接、OTP 或令牌。已发布的版本不重复上传。
 
 ## 0.2.0：实际发布与验收记录
 

@@ -1,6 +1,6 @@
 # 更新记录
 
-## 0.2.1 — CI验收完成，npm发布验证待确认
+## 0.2.1 — 2026-12-11
 
 - TTY首次运行与显式setup选择全局env/data根；非TTY/JSON/MCP/帮助/版本/dry-run不自动交互。
 - 全局appHome/.env保存两根和公开Logto参数，一级功能与二级动作媒体覆盖；动作禁止DATA_DIR。
@@ -14,7 +14,8 @@
 - scope仅openid/profile/offline_access，未调用受保护MCP业务API，未执行真实logout撤销，保留用户登录。
 - 真实PTY向导、异cwd发现、stdout重定向不交互门控通过。
 - CI48643095574/head3280797四目标全成功：Windows165项，Unix各173项；原生构建、五tgz审计、Windows离线安装和CLI/MCP/auth/SQLite smoke通过。
-- npm0.2.1上传命令已启动，尚待五包成功回执与注册表在线安装验证。
+- npm主包与四个平台包0.2.1已发布，latest为0.2.1；五包元数据、真实tarball/SRI/SHA-256核对通过。
+- 全新prefix/cache官方注册表安装与CLI/MCP/配置/SQLite smoke通过；用户全局npm双入口0.2.1验证通过，既有认证会话保留。
 
 
 ## 0.2.0 — 2026-12-11

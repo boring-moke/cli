@@ -1,6 +1,6 @@
 # BoringMokeCli 0.2.1 使用手册
 
-**0.2.1本地及四平台CI通过，npm发布和在线安装验收待完成。** 0.2.0的正式发布记录单独保留。
+**0.2.1本地及四平台CI通过，npm五包发布、注册表核对和真实在线安装验收均已通过。** 0.2.0的正式发布记录单独保留。
 
 ## 1. 入口与安装
 
@@ -12,11 +12,11 @@
 .\bmcli.exe ig generate --help
 ```
 
-npm正式版0.2.0已发布并验证。0.2.1发布后可安装 `boring-moke-cli@0.2.1`；crates.io尚未发布。源码构建需Rust1.89+，预编译程序运行无需Rust。完整安装及平台范围见 [DISTRIBUTION.md](DISTRIBUTION.md)。
+npm0.2.1已正式发布，latest为0.2.1；主包和四个平台包的注册表核对、在线安装与CLI/MCP smoke通过。crates.io尚未发布。源码构建需Rust1.89+，预编译程序运行无需Rust。完整安装及平台范围见 [DISTRIBUTION.md](DISTRIBUTION.md)。
 
 ## 2. 首次引导与配置层级
 
-本文为 **0.2.1发布候选，本地与四平台CI已通过**。TTY 终端执行 `bmcli` 或 `bmcli ig` 且无动作时，配置或数据缺失会启动引导；也可显式 `bmcli setup` 或 `bmcli ig config setup`。已有配置不覆盖。
+本文为 **0.2.1正式版，本地与四平台CI及注册表安装验收已通过**。TTY 终端执行 `bmcli` 或 `bmcli ig` 且无动作时，配置或数据缺失会启动引导；也可显式 `bmcli setup` 或 `bmcli ig config setup`。已有配置不覆盖。
 
 非 TTY、JSON、MCP、帮助、版本和 dry-run 不自动交互。缺配置时返回可操作信息与 `nextCommand`。自动化可明确指定两根：
 

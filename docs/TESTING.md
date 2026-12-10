@@ -1,6 +1,6 @@
 # 测试与发布验证
 
-## 0.2.1：本地与四平台CI通过，npm发布验证待完成
+## 0.2.1：本地、四平台CI、注册表及安装全部验收通过
 
 记录日期：2026-12-11（Asia/Shanghai）。源码提交 [3280797](https://github.com/boring-moke/cli/commit/3280797)，[CI运行48643095574](https://github.com/boring-moke/cli/actions/runs/48643095574) 四目标的测试、原生release构建和npm打包全部成功。
 
@@ -32,9 +32,15 @@ scope仅openid profile offline_access。没有调用受保护MCP业务API，不�
 
 本记录不包含用户身份标识、设备码、token、实际数据库内容或备份。真实用户库的破坏性恢复/清空不作为发布测试。
 
-### 尚待完成的发布验证
+### 真实注册表与全局安装验收
 
-npm0.2.1发布命令已启动，但尚未收到五包成功回执。五包实际上传、公开registry元数据/SRI和真实在线安装smoke仍待确认，不能提前记为已发布或可在线安装。npmREADME已冻结在本次CI产物，不为文档状态重新修改tarball。
+五个0.2.1包均取得实际上传成功回执。公开元数据的发布账户rytesa已核对，五个真实tarball GET/SRI/SHA-256与CI产物匹配，npm dist-tags latest为0.2.1。
+
+全新空prefix/cache从官方registry安装0.2.1成功，增加主包和匹配平台包2项，禁用安装脚本并包含optional依赖。双cmd入口版本0.2.1，smoke-registry状态passed：隔离bootstrap、自定义env/data根、功能与动作stdin Key、异cwd、dry-run动作输出、MCP五工具、隔离未登录状态与SQLite schema2迁移/check均通过，没有收费媒体或clear操作。
+
+当前用户全局npm安装0.2.1也成功，显式bmcli.cmd、boring-moke-cli.cmd版本与全局列表均确认0.2.1。原有Cargo原生0.2.1仍在PATH优先且已验证。新npm入口auth status返回authenticated、session_present=true、退出码0，既有真实登录保留；没有打印令牌/身份，也没有额外refresh、logout或clear。
+
+npmREADME与已上传tgz冻结不变。
 
 crates.io、GitHub Releases、winget、Homebrew仍未发布或上架。模板媒体服务没有真实生成/收费测试；云登录成功不代表媒体额度或受保护业务API权限。MSRV1.89是源码声明，不声称本轮单独使用该最低工具链运行。
 
