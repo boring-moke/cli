@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -32,8 +32,23 @@ impl Fixture {
                 .tempdir()
                 .unwrap(),
         };
-        std::fs::write(fixture.directory.path().join(".env"), "BMCLI_BASE_URL=https://api.example.test\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=gpt-image-2-c\nBMCLI_DATA_DIR=data\n").unwrap();
+        let file = fixture.default_env_file();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "BMCLI_BASE_URL=https://api.example.test\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=gpt-image-2-c\nBMCLI_DATA_DIR=data\n").unwrap();
         fixture
+    }
+    fn config_home(&self) -> PathBuf {
+        #[cfg(unix)]
+        let root = std::fs::canonicalize(self.directory.path()).unwrap();
+        #[cfg(not(unix))]
+        let root = self.directory.path().to_path_buf();
+        root.join("user-config")
+    }
+    fn default_env_file(&self) -> PathBuf {
+        let home = self.config_home();
+        #[cfg(target_os = "macos")]
+        let home = home.join("Library/Application Support");
+        home.join("boring-moke-cli/image-generator/.env")
     }
     fn run(&self, binary: &str, feature: &str, lines: Vec<String>) -> Response {
         self.run_in(binary, feature, lines, self.directory.path(), None)
@@ -50,6 +65,9 @@ impl Fixture {
         command
             .args([feature, "mcp"])
             .current_dir(cwd)
+            .env("APPDATA", self.config_home())
+            .env("XDG_CONFIG_HOME", self.config_home())
+            .env("HOME", self.config_home())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -113,6 +131,14 @@ impl Fixture {
         }
     }
     fn assert_no_tasks(&self) {
+        assert!(
+            !self
+                .default_env_file()
+                .parent()
+                .unwrap()
+                .join("data/requests")
+                .exists()
+        );
         assert!(!self.directory.path().join("data/requests").exists());
     }
 }
@@ -408,8 +434,9 @@ fn mcp_passes_an_explicit_env_file_to_its_native_child_from_another_cwd() {
     std::fs::create_dir_all(&other_cwd).unwrap();
     let selected = selected_dir.join("selected.env");
     std::fs::write(&selected, "BMCLI_BASE_URL=https://selected.example.test\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=gpt-image-2-c\nBMCLI_DATA_DIR=selected-data\n").unwrap();
-    // A child that silently returns to cwd/.env would report an invalid API URL,
-    // making the missing-key result below evidence that --env-file was forwarded.
+    // A child that silently returns to its default user configuration would report
+    // an invalid API URL. The missing-key result therefore proves --env-file forwarding.
+    std::fs::write(f.default_env_file(), "BMCLI_BASE_URL=not-a-url\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=gpt-image-2-c\nBMCLI_DATA_DIR=wrong-data\n").unwrap();
     std::fs::write(other_cwd.join(".env"), "BMCLI_BASE_URL=not-a-url\nBMCLI_API_KEY=\nBMCLI_IMAGE_MODEL=gpt-image-2-c\nBMCLI_DATA_DIR=wrong-data\n").unwrap();
     let response = f.run_in(
         SHORT,

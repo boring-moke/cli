@@ -1,5 +1,7 @@
 # npm 与 crates.io 发布说明
 
+预检记录日期：2026-12-11（Asia/Shanghai）。本轮 npm 认证已就绪，四平台新 CI 与实际上传待完成；crates.io 尚未发布。
+
 ## 状态与包范围
 
 包名 `boring-moke-cli`，版本 `0.2.0`，源码许可 `MIT OR Apache-2.0`。源码仓库为 [boring-moke/cli](https://github.com/boring-moke/cli)，Git 地址为 `https://github.com/boring-moke/cli.git`。npm 与 crates.io 尚未上传；源码上传和本地安装不代表已发布注册表包。
@@ -26,7 +28,7 @@ npm pack ./npm/platform-packages/boring-moke-cli-win32-x64 --dry-run --json
 npm pack ./npm/boring-moke-cli --dry-run --json
 ```
 
-脚本拒绝覆盖已有平台目录；重复构建使用新的输出目录。其他平台必须在对应 runner 编译并验证，不能改名替代。当前缺少已验证的 Linux / macOS 产物，不能据此宣称全平台发布就绪。
+脚本拒绝覆盖已有平台目录；重复构建使用新的输出目录。每个平台必须在对应 runner 编译并验证，不能改名替代。本次默认用户目录与 set-key 修改后的四平台新 CI 尚待触发；本地 Windows 验证不代表全部发布目标已通过。
 
 维护者在本人终端完成账户登录及所需验证：
 
@@ -47,7 +49,7 @@ npm publish ./npm/platform-packages/boring-moke-cli-darwin-x64 --access public
 npm publish ./npm/boring-moke-cli --access public
 ```
 
-当前缺少发布凭证与部分平台产物，以上是维护者操作说明，不表示已上传。发布后以干净环境验证：
+npm 发布认证已就绪。待此次四平台 CI、产物和最终包检查完成后执行本次上传；当前不声明已发布。上传成功后以干净环境验证：
 
 ```powershell
 npm i -g boring-moke-cli@0.2.0
@@ -56,7 +58,7 @@ boring-moke-cli --version
 bmcli ig generate --prompt "海边的猫" --dry-run --json
 ```
 
-普通用户再在本机初始化 `.env` 并填写自己的服务 Key。测试模板服务的真实连通需独立记录，不能以安装成功代替。
+安装后使用 `bmcli ig config set-key` 隐藏输入，或由安全宿主调用 `config set-key --stdin`。默认文件位于用户配置目录；项目文件须显式 `--env-file`，不自动读取 cwd 的 `.env`。文件缺失时创建模板，已有文件只更新 Key，JSON 不回传密钥。服务真实连通需独立记录，不能以安装成功代替。
 
 ## Cargo 包检查与发布
 
@@ -81,14 +83,19 @@ cargo publish --locked --registry crates-io
 
 注册表安装不读取项目级 Cargo 配置，Windows 静态 CRT 的保证范围见 [DISTRIBUTION.md](DISTRIBUTION.md)。本项目工作流只构建、测试和上传工件，不自动发布。
 
-## 本轮发布准备结果
+## 本轮发布预检结果
 
 | 项目 | 实际结果 |
 | --- | --- |
-| Cargo / npm 包清单与 `.env` 排除 | 通过：Cargo 28 文件只含 `.env-sample`；npm 主包 7 文件、平台包 5 文件，实际密钥和根/嵌套 `.env` 均不打包 |
-| Rust、npm、MCP 离线回归 | Rust 80 项通过；npm 19 项通过、1 项 POSIX 检查在 Windows 跳过 |
-| 本地安装和配置模板 smoke | 通过：离线且禁用安装脚本安装、异 cwd 显式 `.env`、MCP 五工具和缺 Key 错误处理 |
-| 模板服务真实网络验证 | 未执行，无新服务 Key |
-| npm / crates.io 真实上传 | 未执行 |
+| Windows Rust 回归 | 95/95 通过：52 模块、33 CLI、10 MCP |
+| Clippy | `-D warnings` 通过 |
+| 隐藏输入与配置更新 | 真实 PTY 无回显；默认用户目录、stdin、保留设置及原子更新已覆盖 |
+| npm 测试 | 19 通过、0 失败；Windows 跳过 1 项 POSIX 权限检查 |
+| 四平台新 CI | 待触发和验证，不声明全平台通过 |
+| Cargo 包清单 | 28 个文件，仅含 `.env-sample`，无实际 `.env` |
+| npm 最终包清单及安装 smoke | 待按本次变更复核 |
+| npm 真实上传 | 认证已就绪，待本次发布 |
+| crates.io | 尚未发布 |
+| 真实服务或收费媒体调用 | 本轮未执行 |
 
-本轮没有媒体生成收费请求。源码双许可和第三方范围见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。
+最终发布完成后补充实际 commit、CI run、注册表版本和安装验证结果。源码双许可和第三方范围见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。

@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -12,6 +13,7 @@ pub const DEFAULT_TEMPLATE: &str = "BMCLI_API_KEY=\nBMCLI_BASE_URL=https://api.c
 const DEFAULT_MODEL: &str = "gpt-image-2-c";
 const DEFAULT_DATA_DIR: &str = ".bmcli-data";
 const MAX_DOTENV_BYTES: u64 = 64 * 1024;
+pub const MAX_API_KEY_BYTES: usize = 4096;
 const KEYS: [&str; 4] = [
     "BMCLI_API_KEY",
     "BMCLI_BASE_URL",
@@ -48,8 +50,37 @@ fn absolute(base: &Path, path: impl AsRef<Path>) -> PathBuf {
         base.join(path)
     }
 }
-fn env_path(cwd: &Path, env_file: Option<&Path>) -> PathBuf {
-    absolute(cwd, env_file.unwrap_or_else(|| Path::new(".env")))
+fn default_env_path_with(
+    platform: &str,
+    getenv: impl Fn(&str) -> Option<OsString>,
+) -> Result<PathBuf> {
+    let variable = |name: &str| {
+        getenv(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    let root = match platform {
+        "windows" => variable("APPDATA"),
+        "macos" => variable("HOME").map(|home| home.join("Library/Application Support")),
+        "linux" => variable("XDG_CONFIG_HOME")
+            .or_else(|| variable("HOME").map(|home| home.join(".config"))),
+        _ => None,
+    }
+    .filter(|root| root.is_absolute())
+    .ok_or_else(|| anyhow!("无法确定用户配置目录的绝对路径，请使用 --env-file PATH 指定 .env。"))?;
+    Ok(root.join("boring-moke-cli/image-generator/.env"))
+}
+
+pub fn env_path(cwd: &Path, env_file: Option<&Path>) -> Result<PathBuf> {
+    if let Some(file) = env_file {
+        let path = absolute(cwd, file);
+        if !path.is_absolute() {
+            bail!(".env 必须解析为绝对路径，请使用 --env-file PATH 指定。");
+        }
+        Ok(path)
+    } else {
+        default_env_path_with(std::env::consts::OS, |name| std::env::var_os(name))
+    }
 }
 
 pub fn normalize_base_url(value: &str) -> Result<String> {
@@ -159,7 +190,7 @@ fn parse_dotenv(text: &str) -> Result<BTreeMap<String, String>> {
 }
 
 pub fn inspect(cwd: &Path, env_file: Option<&Path>) -> Result<Settings> {
-    let path = env_path(cwd, env_file);
+    let path = env_path(cwd, env_file)?;
     let values = match fs::metadata(&path) {
         Ok(meta) => {
             if !meta.is_file() || meta.len() > MAX_DOTENV_BYTES {
@@ -206,7 +237,7 @@ impl Settings {
     pub fn api_key(&self) -> Result<String> {
         if self.api_key.is_empty() {
             bail!(
-                "尚未配置 API Key。请在所选 .env 文件中填写 BMCLI_API_KEY；不要把密钥作为命令参数或发送到聊天中。"
+                "尚未配置 API Key。请运行 bmcli ig config set-key，或用 --env-file PATH 选择文件后设置 BMCLI_API_KEY；不要把密钥作为命令参数或发送到聊天中。"
             );
         }
         Ok(self.api_key.clone())
@@ -225,13 +256,167 @@ impl Settings {
     }
 }
 
+fn read_editable_env(path: &Path) -> Result<Option<String>> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => bail!("无法检查 .env 文件，请检查路径与权限。"),
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        bail!(".env 必须是普通文件，不能是符号链接或目录。");
+    }
+    if metadata.permissions().readonly() {
+        bail!(".env 为只读文件，未修改密钥。");
+    }
+    if metadata.len() > MAX_DOTENV_BYTES {
+        bail!(".env 文件超过64KB，未修改密钥。");
+    }
+    let text = fs::read_to_string(path)
+        .map_err(|_| anyhow!("无法读取 UTF-8 .env 文件，请检查权限与编码。"))?;
+    if text.len() as u64 > MAX_DOTENV_BYTES {
+        bail!(".env 文件超过64KB，未修改密钥。");
+    }
+    Ok(Some(text))
+}
+
+fn validate_editable_values(values: &BTreeMap<String, String>) -> Result<()> {
+    let configured = |name: &str| {
+        values
+            .get(name)
+            .map(|value| value.trim())
+            .filter(|value| !value.is_empty())
+    };
+    normalize_base_url(configured("BMCLI_BASE_URL").unwrap_or(DEFAULT_BASE_URL))?;
+    model_name(configured("BMCLI_IMAGE_MODEL").unwrap_or(DEFAULT_MODEL))?;
+    Ok(())
+}
+
+/// Return the original trailing whitespace/comment, after an already validated value.
+fn value_suffix(raw: &str) -> &str {
+    let trimmed = raw.trim_start();
+    if let Some(quote @ ('\'' | '"')) = trimmed.chars().next() {
+        let mut chars = trimmed.char_indices();
+        chars.next();
+        while let Some((index, character)) = chars.next() {
+            if quote == '"' && character == '\\' {
+                chars.next();
+            } else if character == quote {
+                return &trimmed[index + character.len_utf8()..];
+            }
+        }
+    } else {
+        let mut previous_space = true;
+        for (index, character) in raw.char_indices() {
+            if character == '#' && previous_space {
+                let comment_start = raw[..index].trim_end().len();
+                return &raw[comment_start..];
+            }
+            previous_space = character.is_whitespace();
+        }
+    }
+    &raw[raw.trim_end().len()..]
+}
+
+fn with_updated_key(text: &str, key: &str) -> String {
+    let encoded = format!("\"{}\"", key.replace('\\', "\\\\").replace('"', "\\\""));
+    let mut updated = String::with_capacity(text.len() + encoded.len());
+    let mut replaced = false;
+    for line in text.split_inclusive('\n') {
+        let (body, newline) = if let Some(body) = line.strip_suffix("\r\n") {
+            (body, "\r\n")
+        } else if let Some(body) = line.strip_suffix('\n') {
+            (body, "\n")
+        } else {
+            (line, "")
+        };
+        if let Some((left, raw)) = body.split_once('=') {
+            if left.trim_start_matches('\u{feff}').trim() == "BMCLI_API_KEY" {
+                updated.push_str(left);
+                updated.push('=');
+                updated.push_str(&encoded);
+                updated.push_str(value_suffix(raw));
+                updated.push_str(newline);
+                replaced = true;
+                continue;
+            }
+        }
+        updated.push_str(line);
+    }
+    if !replaced {
+        let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+        if !updated.is_empty() && !updated.ends_with('\n') {
+            updated.push_str(newline);
+        }
+        updated.push_str("BMCLI_API_KEY=");
+        updated.push_str(&encoded);
+        updated.push_str(newline);
+    }
+    updated
+}
+
+/// Save one credential in the selected local .env, without exposing it in errors.
+pub fn set_key(cwd: &Path, env_file: Option<&Path>, key: &str) -> Result<PathBuf> {
+    if key.is_empty()
+        || key.len() > MAX_API_KEY_BYTES
+        || key
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
+    {
+        bail!("API Key 必须为1–4096字节，且不含空白或控制字符。");
+    }
+    let target = env_path(cwd, env_file)?;
+    let parent = target.parent().ok_or_else(|| anyhow!(".env 路径无效。"))?;
+    fs::create_dir_all(parent).map_err(|_| anyhow!("无法创建 .env 所在目录。"))?;
+    let original = read_editable_env(&target)?;
+    let text = original.as_deref().unwrap_or(DEFAULT_TEMPLATE);
+    let values = parse_dotenv(text)?;
+    validate_editable_values(&values)?;
+    let updated = with_updated_key(text, key);
+    if updated.len() as u64 > MAX_DOTENV_BYTES {
+        bail!("更新后 .env 将超过64KB，未修改密钥。");
+    }
+    let parsed = parse_dotenv(&updated)?;
+    if parsed.get("BMCLI_API_KEY").map(String::as_str) != Some(key) {
+        bail!("无法安全编码 API Key，未修改文件。");
+    }
+    let mut temporary = tempfile::Builder::new()
+        .prefix(".env.bmcli-tmp-")
+        .tempfile_in(parent)
+        .map_err(|_| anyhow!("无法创建同目录配置临时文件，未修改密钥。"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        temporary
+            .as_file()
+            .set_permissions(fs::Permissions::from_mode(0o600))
+            .map_err(|_| anyhow!("无法设置私有配置文件权限，未修改密钥。"))?;
+    }
+    temporary
+        .write_all(updated.as_bytes())
+        .and_then(|_| temporary.as_file().sync_all())
+        .map_err(|_| anyhow!("无法写入配置临时文件，原 .env 未修改。"))?;
+    if read_editable_env(&target)? != original {
+        bail!(".env 在更新期间已改变，未覆盖，请重试。");
+    }
+    if original.is_some() {
+        temporary
+            .persist(&target)
+            .map_err(|_| anyhow!("无法原子替换 .env，原文件未修改。"))?;
+    } else {
+        temporary
+            .persist_noclobber(&target)
+            .map_err(|_| anyhow!("无法创建 .env，目标可能已存在，请重试。"))?;
+    }
+    Ok(target)
+}
+
 pub fn configure(
     cwd: &Path,
     env_file: Option<&Path>,
     base_url: Option<&str>,
     image_model: Option<&str>,
 ) -> Result<()> {
-    let target = env_path(cwd, env_file);
+    let target = env_path(cwd, env_file)?;
     let url = normalize_base_url(base_url.unwrap_or(DEFAULT_BASE_URL))?;
     let model = model_name(image_model.unwrap_or(DEFAULT_MODEL))?;
     let text = if url == DEFAULT_BASE_URL && model == DEFAULT_MODEL {
@@ -284,17 +469,47 @@ mod tests {
         dir
     }
     #[test]
-    fn missing_default_file_has_nonsecret_defaults_without_creating_files() {
+    fn default_files_live_in_the_platform_user_configuration_directory() {
         let dir = tempfile::tempdir().unwrap();
-        let s = inspect(dir.path(), None).unwrap();
-        assert_eq!(s.env_file, dir.path().join(".env"));
-        assert_eq!(s.base_url, DEFAULT_BASE_URL);
-        assert_eq!(s.image_model, DEFAULT_MODEL);
-        assert_eq!(s.data_dir, dir.path().join(".bmcli-data"));
-        assert_eq!(s.key_source, "missing");
-        assert!(s.api_key().is_err());
-        assert_eq!(s.public_json()["key_configured"], false);
+        let variables = BTreeMap::from([
+            ("APPDATA", dir.path().join("appdata").into_os_string()),
+            ("HOME", dir.path().join("home").into_os_string()),
+            ("XDG_CONFIG_HOME", dir.path().join("xdg").into_os_string()),
+        ]);
+        for (platform, root) in [
+            ("windows", dir.path().join("appdata")),
+            ("macos", dir.path().join("home/Library/Application Support")),
+            ("linux", dir.path().join("xdg")),
+        ] {
+            assert_eq!(
+                default_env_path_with(platform, |name| variables.get(name).cloned()).unwrap(),
+                root.join("boring-moke-cli/image-generator/.env")
+            );
+        }
+        assert_eq!(
+            default_env_path_with("linux", |name| {
+                (name == "HOME").then(|| dir.path().join("home").into_os_string())
+            })
+            .unwrap(),
+            dir.path()
+                .join("home/.config/boring-moke-cli/image-generator/.env")
+        );
         assert!(!dir.path().join(".env").exists());
+    }
+    #[test]
+    fn missing_or_relative_user_configuration_locations_require_an_explicit_file() {
+        for platform in ["windows", "macos", "linux", "unsupported"] {
+            let error = default_env_path_with(platform, |_| None)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("--env-file"));
+            assert!(default_env_path_with(platform, |_| Some("relative/path".into())).is_err());
+        }
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            env_path(dir.path(), Some(Path::new(".env"))).unwrap(),
+            dir.path().join(".env")
+        );
     }
     #[test]
     fn explicitly_missing_file_fails_with_setup_guidance() {
@@ -311,7 +526,7 @@ mod tests {
         let dir = fixture(
             "BMCLI_API_KEY=  DUMMY_SECRET_ONLY_FOR_TEST  \nBMCLI_BASE_URL=https://api.example.test/v1/\nBMCLI_IMAGE_MODEL=custom-model\nBMCLI_DATA_DIR=files\n",
         );
-        let s = inspect(dir.path(), None).unwrap();
+        let s = inspect(dir.path(), Some(Path::new(".env"))).unwrap();
         assert_eq!(s.api_key().unwrap(), "DUMMY_SECRET_ONLY_FOR_TEST");
         assert_eq!(s.base_url, "https://api.example.test");
         assert_eq!(s.image_model, "custom-model");
@@ -327,7 +542,7 @@ mod tests {
     fn values_are_literal_and_not_expanded() {
         let dir =
             fixture("BMCLI_API_KEY='$UNEXPANDED_KEY'\nBMCLI_DATA_DIR=\"${UNEXPANDED_DIR}/data\"\n");
-        let s = inspect(dir.path(), None).unwrap();
+        let s = inspect(dir.path(), Some(Path::new(".env"))).unwrap();
         assert_eq!(s.api_key().unwrap(), "$UNEXPANDED_KEY");
         assert_eq!(s.data_dir, dir.path().join("${UNEXPANDED_DIR}/data"));
     }
@@ -336,7 +551,7 @@ mod tests {
         let dir = fixture(
             "\u{feff} # comment\r\n\r\n BMCLI_API_KEY = 'DUMMY#KEY' # comment\r\nBMCLI_BASE_URL = \"https://api.example.test/v1\"\r\nBMCLI_IMAGE_MODEL = gpt-image-2-c  # comment\r\nBMCLI_DATA_DIR = 'folder with spaces'\r\n",
         );
-        let s = inspect(dir.path(), None).unwrap();
+        let s = inspect(dir.path(), Some(Path::new(".env"))).unwrap();
         assert_eq!(s.api_key().unwrap(), "DUMMY#KEY");
         assert_eq!(s.base_url, "https://api.example.test");
         assert_eq!(s.data_dir, dir.path().join("folder with spaces"));
@@ -352,7 +567,10 @@ mod tests {
             "DUMMY_PRIVATE",
         ] {
             let d = fixture(text);
-            let e = inspect(d.path(), None).err().unwrap().to_string();
+            let e = inspect(d.path(), Some(Path::new(".env")))
+                .err()
+                .unwrap()
+                .to_string();
             assert!(!e.contains("DUMMY_PRIVATE"));
         }
     }
@@ -366,7 +584,7 @@ mod tests {
             "BMCLI_API_KEY=first\0second\n",
         ] {
             let d = fixture(text);
-            assert!(inspect(d.path(), None).is_err());
+            assert!(inspect(d.path(), Some(Path::new(".env"))).is_err());
         }
     }
     #[test]
@@ -388,7 +606,7 @@ mod tests {
         let d = fixture(
             "BMCLI_API_KEY=\"   \"\nBMCLI_BASE_URL=\nBMCLI_IMAGE_MODEL=\nBMCLI_DATA_DIR=\n",
         );
-        let s = inspect(d.path(), None).unwrap();
+        let s = inspect(d.path(), Some(Path::new(".env"))).unwrap();
         assert_eq!(s.key_source, "missing");
         assert_eq!(s.redact("useful failure"), "useful failure");
         assert_eq!(s.base_url, DEFAULT_BASE_URL);
@@ -396,11 +614,11 @@ mod tests {
     #[test]
     fn init_creates_an_empty_key_template_and_never_overwrites() {
         let d = tempfile::tempdir().unwrap();
-        configure(d.path(), None, None, None).unwrap();
+        configure(d.path(), Some(Path::new(".env")), None, None).unwrap();
         let f = d.path().join(".env");
         assert_eq!(fs::read_to_string(&f).unwrap(), DEFAULT_TEMPLATE);
         fs::write(&f, "BMCLI_API_KEY=DUMMY_KEEP_EXISTING\n").unwrap();
-        assert!(configure(d.path(), None, None, None).is_err());
+        assert!(configure(d.path(), Some(Path::new(".env")), None, None).is_err());
         assert_eq!(
             fs::read_to_string(f).unwrap(),
             "BMCLI_API_KEY=DUMMY_KEEP_EXISTING\n"
@@ -452,14 +670,211 @@ mod tests {
             assert!(normalize_base_url(value).is_err());
         }
         let d = fixture("BMCLI_IMAGE_MODEL=model with spaces\n");
-        assert!(inspect(d.path(), None).is_err());
+        assert!(inspect(d.path(), Some(Path::new(".env"))).is_err());
+    }
+    #[test]
+    fn set_key_creates_a_selected_template_and_leaves_no_backup_or_lock_file() {
+        let d = tempfile::tempdir().unwrap();
+        let selected = Path::new("nested/selected.env");
+        let saved = set_key(d.path(), Some(selected), "NEW_DUMMY_KEY").unwrap();
+        assert_eq!(saved, d.path().join(selected));
+        let settings = inspect(d.path(), Some(selected)).unwrap();
+        assert_eq!(settings.api_key().unwrap(), "NEW_DUMMY_KEY");
+        assert_eq!(settings.base_url, DEFAULT_BASE_URL);
+        assert_eq!(settings.image_model, DEFAULT_MODEL);
+        assert!(!settings.public_json().to_string().contains("NEW_DUMMY_KEY"));
+        assert_eq!(fs::read_dir(saved.parent().unwrap()).unwrap().count(), 1);
+    }
+    #[test]
+    fn set_key_changes_only_the_key_value_and_preserves_bom_crlf_and_comments() {
+        let original = "\u{feff}# project comment\r\n BMCLI_API_KEY = 'OLD_DUMMY'  # key comment\r\nBMCLI_BASE_URL = https://api.example.test/v1 # endpoint comment\r\nBMCLI_IMAGE_MODEL = custom-model\r\nBMCLI_DATA_DIR = 'folder with spaces'\r\n# final comment\r\n";
+        let d = fixture(original);
+        set_key(d.path(), Some(Path::new(".env")), "NEW_DUMMY").unwrap();
+        assert_eq!(
+            fs::read_to_string(d.path().join(".env")).unwrap(),
+            original.replace("= 'OLD_DUMMY'", "=\"NEW_DUMMY\"")
+        );
+        let settings = inspect(d.path(), Some(Path::new(".env"))).unwrap();
+        assert_eq!(settings.api_key().unwrap(), "NEW_DUMMY");
+        assert_eq!(settings.image_model, "custom-model");
+        assert_eq!(settings.data_dir, d.path().join("folder with spaces"));
+    }
+    #[test]
+    fn set_key_appends_a_missing_entry_without_rewriting_other_lines() {
+        let original = "# header\nBMCLI_BASE_URL=https://api.example.test\nBMCLI_DATA_DIR='existing folder' # keep";
+        let d = fixture(original);
+        set_key(d.path(), Some(Path::new(".env")), "APPENDED_DUMMY").unwrap();
+        assert_eq!(
+            fs::read_to_string(d.path().join(".env")).unwrap(),
+            format!("{original}\nBMCLI_API_KEY=\"APPENDED_DUMMY\"\n")
+        );
+    }
+    #[test]
+    fn set_key_preserves_special_characters_as_literals_without_expansion() {
+        let d = fixture(DEFAULT_TEMPLATE);
+        for key in [
+            "abc#def",
+            "a'b\"c\\d$KEY${ENV}#value",
+            r"literal\n\r\t\0",
+            "井号#引号\"反斜线\\$变量",
+        ] {
+            set_key(d.path(), Some(Path::new(".env")), key).unwrap();
+            assert_eq!(
+                inspect(d.path(), Some(Path::new(".env")))
+                    .unwrap()
+                    .api_key()
+                    .unwrap(),
+                key
+            );
+        }
+    }
+    #[test]
+    fn set_key_rejects_invalid_input_without_touching_existing_or_missing_files() {
+        let original = "# retain\nBMCLI_API_KEY=OLD_DUMMY\n";
+        let d = fixture(original);
+        let oversized = "X".repeat(MAX_API_KEY_BYTES + 1);
+        let oversized_utf8 = "界".repeat(MAX_API_KEY_BYTES / 3 + 1);
+        for key in [
+            "",
+            " ",
+            " leading",
+            "trailing ",
+            "has space",
+            "line\nvalue",
+            "tab\tvalue",
+            "nul\0value",
+            oversized.as_str(),
+            oversized_utf8.as_str(),
+        ] {
+            let error = set_key(d.path(), Some(Path::new(".env")), key)
+                .unwrap_err()
+                .to_string();
+            if !key.trim().is_empty() {
+                assert!(!error.contains(key));
+            }
+            assert_eq!(fs::read_to_string(d.path().join(".env")).unwrap(), original);
+            assert!(set_key(d.path(), Some(Path::new("missing/selected.env")), key).is_err());
+        }
+        assert!(!d.path().join("missing").exists());
+        assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
+    }
+    #[test]
+    fn set_key_accepts_the_documented_maximum_byte_length() {
+        let d = fixture(DEFAULT_TEMPLATE);
+        let key = "X".repeat(MAX_API_KEY_BYTES);
+        set_key(d.path(), Some(Path::new(".env")), &key).unwrap();
+        assert_eq!(
+            inspect(d.path(), Some(Path::new(".env")))
+                .unwrap()
+                .api_key()
+                .unwrap(),
+            key
+        );
+    }
+    #[test]
+    fn set_key_preserves_invalid_original_configuration_and_never_echoes_credentials() {
+        for original in [
+            "BMCLI_API_KEY=OLD_DUMMY\nBMCLI_API_KEY=duplicate\n",
+            "OTHER_SETTING=OLD_DUMMY\n",
+            "BMCLI_API_KEY='OLD_DUMMY\n",
+            "BMCLI_BASE_URL=http://invalid.example.test\n",
+            "BMCLI_IMAGE_MODEL=invalid model\n",
+        ] {
+            let d = fixture(original);
+            let error = set_key(d.path(), Some(Path::new(".env")), "NEW_PRIVATE_DUMMY")
+                .unwrap_err()
+                .to_string();
+            assert!(!error.contains("NEW_PRIVATE_DUMMY"));
+            assert!(!error.contains("OLD_DUMMY"));
+            assert_eq!(fs::read_to_string(d.path().join(".env")).unwrap(), original);
+            assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
+        }
+    }
+    #[test]
+    fn set_key_cannot_replace_directories_or_readonly_files() {
+        let d = fixture("BMCLI_API_KEY=OLD_DUMMY\n");
+        let path = d.path().join(".env");
+        let permissions = fs::metadata(&path).unwrap().permissions();
+        let mut readonly = permissions.clone();
+        readonly.set_readonly(true);
+        fs::set_permissions(&path, readonly).unwrap();
+        let result = set_key(d.path(), Some(Path::new(".env")), "NEW_DUMMY");
+        fs::set_permissions(&path, permissions).unwrap();
+        assert!(result.is_err());
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "BMCLI_API_KEY=OLD_DUMMY\n"
+        );
+        fs::create_dir(d.path().join("directory.env")).unwrap();
+        assert!(set_key(d.path(), Some(Path::new("directory.env")), "NEW_DUMMY").is_err());
+        assert!(d.path().join("directory.env").is_dir());
+    }
+    #[test]
+    fn set_key_rejects_invalid_utf8_and_oversized_output_without_corrupting_the_original() {
+        let d = fixture("BMCLI_API_KEY=OLD_DUMMY\n");
+        let path = d.path().join(".env");
+        fs::write(&path, [0xff, 0xfe, 0xfd]).unwrap();
+        assert!(set_key(d.path(), Some(Path::new(".env")), "NEW_DUMMY").is_err());
+        assert_eq!(fs::read(&path).unwrap(), [0xff, 0xfe, 0xfd]);
+        let original = format!(
+            "#{}\nBMCLI_API_KEY=x\n",
+            "a".repeat(MAX_DOTENV_BYTES as usize - 40)
+        );
+        fs::write(&path, &original).unwrap();
+        assert!(
+            set_key(
+                d.path(),
+                Some(Path::new(".env")),
+                &"X".repeat(MAX_API_KEY_BYTES)
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn set_key_rejects_symlinks_and_preserves_the_link_destination() {
+        use std::os::unix::fs::symlink;
+        let d = tempfile::tempdir().unwrap();
+        let destination = d.path().join("real.env");
+        fs::write(&destination, "BMCLI_API_KEY=OLD_DUMMY\n").unwrap();
+        symlink(&destination, d.path().join(".env")).unwrap();
+        assert!(set_key(d.path(), Some(Path::new(".env")), "NEW_DUMMY").is_err());
+        assert_eq!(
+            fs::read_to_string(&destination).unwrap(),
+            "BMCLI_API_KEY=OLD_DUMMY\n"
+        );
+        assert!(
+            fs::symlink_metadata(d.path().join(".env"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
+    #[cfg(unix)]
+    #[test]
+    fn set_key_creates_and_replaces_files_with_private_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join(".env");
+        set_key(d.path(), Some(Path::new(".env")), "FIRST_DUMMY").unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        set_key(d.path(), Some(Path::new(".env")), "SECOND_DUMMY").unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
     #[cfg(unix)]
     #[test]
     fn created_template_is_private_to_the_current_user() {
         use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
-        configure(d.path(), None, None, None).unwrap();
+        configure(d.path(), Some(Path::new(".env")), None, None).unwrap();
         assert_eq!(
             fs::metadata(d.path().join(".env"))
                 .unwrap()

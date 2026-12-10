@@ -1,8 +1,9 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use tempfile::TempDir;
 
 const SHORT: &str = env!("CARGO_BIN_EXE_bmcli");
@@ -42,8 +43,20 @@ impl Fixture {
     fn set_key(&self, key: &str) {
         self.write(".env", format!("BMCLI_BASE_URL=https://api.example.test\nBMCLI_API_KEY={key}\nBMCLI_IMAGE_MODEL=gpt-image-2-c\nBMCLI_DATA_DIR=data\n"));
     }
+    fn config_home(&self) -> PathBuf {
+        // macOS temp paths may use /var while child current_dir() reports
+        // /private/var. Use the same physical root for cwd and expected paths.
+        #[cfg(unix)]
+        let root = fs::canonicalize(self.dir.path()).unwrap();
+        #[cfg(not(unix))]
+        let root = self.dir.path().to_path_buf();
+        root.join("user-config")
+    }
     fn path(&self, name: &str) -> PathBuf {
-        self.dir.path().join(name)
+        let root = self.config_home();
+        #[cfg(target_os = "macos")]
+        let root = root.join("Library/Application Support");
+        root.join("boring-moke-cli/image-generator").join(name)
     }
     fn write(&self, name: &str, bytes: impl AsRef<[u8]>) {
         let path = self.path(name);
@@ -55,7 +68,11 @@ impl Fixture {
     }
     fn command(&self, binary: &str, args: &[&str]) -> Command {
         let mut command = Command::new(binary);
-        command.args(args).current_dir(self.dir.path());
+        command.args(args).current_dir(self.path(""));
+        command
+            .env("APPDATA", self.config_home())
+            .env("XDG_CONFIG_HOME", self.config_home())
+            .env("HOME", self.config_home());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -68,6 +85,17 @@ impl Fixture {
     }
     fn run(&self, args: &[&str]) -> Response {
         self.run_binary(SHORT, args)
+    }
+    fn input(&self, args: &[&str], bytes: &[u8]) -> Response {
+        let mut child = self
+            .command(SHORT, args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(bytes).unwrap();
+        response(child.wait_with_output().unwrap())
     }
 }
 fn response(output: Output) -> Response {
@@ -475,6 +503,126 @@ fn ordinary_generation_without_a_key_fails_actionably_and_never_creates_a_reques
             .contains("BMCLI_API_KEY")
     );
     assert!(!f.path("data").exists());
+}
+
+#[test]
+fn default_user_config_is_shared_between_working_directories_and_ignores_cwd_dotenv() {
+    let f = Fixture::new();
+    f.set_key("SHARED_DUMMY_KEY");
+    fs::create_dir_all(f.path("another-project")).unwrap();
+    f.write(
+        "another-project/.env",
+        "BMCLI_BASE_URL=not-a-url\nBMCLI_API_KEY=CWD_KEY_MUST_NOT_LOAD\n",
+    );
+    let result = response(
+        f.command(SHORT, &["ig", "config", "show", "--json"])
+            .current_dir(f.path("another-project"))
+            .output()
+            .unwrap(),
+    );
+    success(&result);
+    assert_eq!(result.value()["key_configured"], true);
+    assert_eq!(result.value()["base_url"], "https://api.example.test");
+    assert_eq!(
+        Path::new(result.value()["env_file"].as_str().unwrap()),
+        f.path(".env")
+    );
+    assert!(!result.stdout.contains("SHARED_DUMMY_KEY"));
+    assert!(!result.stdout.contains("CWD_KEY_MUST_NOT_LOAD"));
+}
+
+#[test]
+fn set_key_stdin_creates_default_user_file_and_never_echoes_the_secret() {
+    let f = Fixture::new();
+    fs::remove_file(f.path(".env")).unwrap();
+    let secret = "DUMMY-$#'\\\"-key";
+    let result = f.input(
+        &["ig", "config", "set-key", "--stdin", "--json"],
+        format!("{secret}\r\n").as_bytes(),
+    );
+    success(&result);
+    assert_eq!(result.value()["status"], "configured");
+    assert_eq!(result.value()["key_configured"], true);
+    assert_eq!(
+        Path::new(result.value()["env_file"].as_str().unwrap()),
+        f.path(".env")
+    );
+    assert!(!result.stdout.contains(secret));
+    assert!(!result.stderr.contains(secret));
+    let settings = boring_moke_cli::config::inspect(&f.path(""), Some(Path::new(".env"))).unwrap();
+    assert_eq!(settings.api_key().unwrap(), secret);
+    assert_eq!(settings.base_url, "https://api.ccimz.com");
+    assert!(!f.path("data").exists());
+}
+
+#[test]
+fn set_key_stdin_updates_only_explicit_selected_file_and_preserves_other_settings() {
+    let f = Fixture::new();
+    let before = fs::read(f.path(".env")).unwrap();
+    f.write("profiles/custom.env", "# keep this comment\nBMCLI_BASE_URL=https://selected.example.test\nBMCLI_API_KEY=old\nBMCLI_IMAGE_MODEL=custom-model\nBMCLI_DATA_DIR=custom-data\n");
+    let result = f.input(
+        &[
+            "ig",
+            "config",
+            "set-key",
+            "--stdin",
+            "--env-file",
+            "profiles/custom.env",
+            "--json",
+        ],
+        b"NEW_DUMMY_KEY\n",
+    );
+    success(&result);
+    assert!(!result.stdout.contains("NEW_DUMMY_KEY"));
+    assert_eq!(fs::read(f.path(".env")).unwrap(), before);
+    let settings =
+        boring_moke_cli::config::inspect(&f.path(""), Some(Path::new("profiles/custom.env")))
+            .unwrap();
+    assert_eq!(settings.api_key().unwrap(), "NEW_DUMMY_KEY");
+    assert_eq!(settings.base_url, "https://selected.example.test");
+    assert_eq!(settings.image_model, "custom-model");
+    assert!(
+        fs::read_to_string(f.path("profiles/custom.env"))
+            .unwrap()
+            .contains("# keep this comment")
+    );
+}
+
+#[test]
+fn set_key_rejects_empty_multiline_and_oversized_stdin_without_changing_the_file() {
+    let f = Fixture::new();
+    let before = fs::read(f.path(".env")).unwrap();
+    for input in [
+        vec![],
+        b"\n".to_vec(),
+        b"DUMMY_ONE\nDUMMY_TWO\n".to_vec(),
+        vec![b'x'; 5000],
+    ] {
+        let result = f.input(&["ig", "config", "set-key", "--stdin", "--json"], &input);
+        assert_eq!(result.code, 1);
+        assert_eq!(result.value()["status"], "failed");
+        assert_eq!(fs::read(f.path(".env")).unwrap(), before);
+        assert!(!result.stdout.contains("DUMMY_ONE"));
+        assert!(!result.stderr.contains("DUMMY_ONE"));
+    }
+}
+
+#[test]
+fn set_key_requires_explicit_stdin_mode_without_a_terminal() {
+    let f = Fixture::new();
+    let result = response(
+        f.command(SHORT, &["ig", "config", "set-key", "--json"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap(),
+    );
+    invalid(&result);
+    assert!(
+        result.value()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("--stdin")
+    );
 }
 
 #[test]

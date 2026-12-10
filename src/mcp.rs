@@ -483,15 +483,7 @@ pub fn serve(current_exe: &Path, data_dir: Option<&Path>, env_file: Option<&Path
         return Err(anyhow!("Native executable path must be absolute"));
     }
     let cwd = std::env::current_dir()?;
-    let env_file = env_file
-        .map(|path| {
-            if path.is_absolute() {
-                path.to_owned()
-            } else {
-                cwd.join(path)
-            }
-        })
-        .unwrap_or_else(|| cwd.join(".env"));
+    let env_file = crate::config::env_path(&cwd, env_file)?;
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     serve_io(&mut stdin.lock(), &mut stdout.lock(), data_dir, |args| {

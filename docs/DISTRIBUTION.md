@@ -20,9 +20,9 @@ npm 主包用精确版本 0.2.0 的可选依赖选择原生程序，没有 posti
 
 ## 本地配置文件
 
-每次运行选择唯一的本地 `.env`，默认 cwd 下的文件，也可 `--env-file PATH`。`config init` 创建空 Key 模板并拒绝覆盖。数据目录相对 `.env` 父目录。
+每次运行选择唯一的本地 `.env`，默认在用户配置目录：Windows `%APPDATA%\boring-moke-cli\image-generator\.env`；macOS `$HOME/Library/Application Support/boring-moke-cli/image-generator/.env`；Linux `${XDG_CONFIG_HOME:-$HOME/.config}/boring-moke-cli/image-generator/.env`。不自动读取 cwd 的文件，显式 `--env-file PATH` 相对 cwd。数据目录相对选定文件父目录。
 
-真实 `.env` 和运行数据不进入源码、npm 或二进制分发；仅发布无秘密的 `.env-sample`。从其他 cwd 或由 MCP 宿主运行时，应显式选择绝对路径。详见 [USAGE.md](USAGE.md)、[MCP.md](MCP.md)。
+安装后推荐 `bmcli ig config set-key` 隐藏输入；缺失文件自动创建模板，已有文件只更新 Key。自动化用 `--stdin` 安全写单行并关闭输入，不把 Key 放进参数。`config init` 创建空 Key 且拒绝覆盖，JSON 结果不回传密钥。真实 `.env` 和运行数据不发布；仅附 `.env-sample`。MCP 默认用户配置无需额外路径，项目文件须显式指定，不自动迁移。详见 [USAGE.md](USAGE.md)、[MCP.md](MCP.md)。
 
 ## 本地构建和平台
 

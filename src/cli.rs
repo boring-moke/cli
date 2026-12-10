@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
@@ -33,7 +33,7 @@ pub struct Cli {
     #[arg(
         long,
         global = true,
-        help = "Read local settings only from this .env file (default: ./.env)"
+        help = "Select a local .env file (default: user config directory for image-generator)"
     )]
     env_file: Option<PathBuf>,
     #[command(subcommand)]
@@ -90,6 +90,11 @@ enum ConfigOp {
         base_url: Option<String>,
         #[arg(long)]
         image_model: Option<String>,
+    },
+    #[command(about = "Save this feature's API Key to local .env using hidden input")]
+    SetKey {
+        #[arg(long, help = "Read a single Key from stdin instead of the terminal")]
+        stdin: bool,
     },
     Show,
 }
@@ -603,6 +608,36 @@ fn job_info(data: &Path, id: &str, full: bool) -> Result<Value> {
     Ok(value)
 }
 
+fn read_api_key(from_stdin: bool) -> AppResult<String> {
+    if from_stdin {
+        let mut value = String::new();
+        std::io::stdin()
+            .lock()
+            .take((config::MAX_API_KEY_BYTES + 3) as u64)
+            .read_to_string(&mut value)
+            .map_err(|_| invalid("Cannot read API Key as UTF-8 from stdin"))?;
+        if value.ends_with('\n') {
+            value.pop();
+            if value.ends_with('\r') {
+                value.pop();
+            }
+        }
+        Ok(value)
+    } else {
+        if !std::io::stdin().is_terminal() {
+            return Err(invalid(
+                "A terminal is required for hidden input; use config set-key --stdin for automation",
+            ));
+        }
+        eprint!("API Key (hidden): ");
+        std::io::stderr().flush().map_err(runtime)?;
+        let value = rpassword::read_password()
+            .map_err(|_| runtime("Cannot read hidden input from the terminal"))?;
+        eprintln!();
+        Ok(value)
+    }
+}
+
 fn execute(cli: Cli, cancel: Arc<AtomicBool>, active_id: &mut Option<String>) -> AppResult<Value> {
     let cwd = std::env::current_dir().map_err(runtime)?;
     let Feature::ImageGenerator(feature) = cli
@@ -625,6 +660,13 @@ fn execute(cli: Cli, cancel: Arc<AtomicBool>, active_id: &mut Option<String>) ->
             .map_err(runtime)?;
             let current = config::inspect(&cwd, cli.env_file.as_deref()).map_err(runtime)?;
             return Ok(json!({"status":"configured","env_file":current.env_file}));
+        }
+        Operation::Config(ConfigOp::SetKey { stdin }) => {
+            let key = read_api_key(stdin)?;
+            let path = config::set_key(&cwd, cli.env_file.as_deref(), &key).map_err(runtime)?;
+            return Ok(
+                json!({"status":"configured","feature":"image-generator","env_file":path,"key_configured":true}),
+            );
         }
         operation => operation,
     };

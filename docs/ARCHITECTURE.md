@@ -13,11 +13,11 @@ BoringMokeCli 的媒体执行由 Rust 原生核心完成。两个原生入口共
 
 ## 单一配置来源
 
-默认文件为当前工作目录的 `.env`，全局 `--env-file` 可选定另一文件。四个键分别定义 HTTPS 服务地址、API Key、图片模型和数据目录。`BMCLI_DATA_DIR` 相对路径基于 `.env` 父目录。实际文件仅用于本机运行，发布包只含无密钥的 `.env-sample`。
+默认文件位于用户配置目录的 `boring-moke-cli/image-generator/.env`：Windows 以 `%APPDATA%` 为根，macOS 以 `$HOME/Library/Application Support` 为根，Linux 以 `${XDG_CONFIG_HOME:-$HOME/.config}` 为根。不自动读取 cwd 的 `.env`。全局 `--env-file` 可显式选择其他文件，相对路径基于 cwd。四键定义 HTTPS 地址、Key、模型和数据目录；数据相对 `.env` 父目录，发布包仅含空 Key 的 `.env-sample`。
 
-`config init` 通过独占新建创建模板，不覆盖已有文件；`config show` 只输出脱敏结果。只有执行服务请求时才将密钥用于鉴权。默认文件缺失允许非秘密默认设置，显式选定的缺失文件报错。
+`config init` 独占新建空 Key 模板，拒绝覆盖。`config set-key` 从终端隐藏输入或 `--stdin` 单行读取，文件缺失时创建默认模板，存在时只更新 Key；Key 不进 argv 或结果 JSON。`config show` 仅返回脱敏结果。默认文件缺失允许非秘密默认设置，显式缺失文件对普通查看和执行报错，初始化和 set-key 可创建。
 
-MCP 启动时将选定 `.env` 的绝对路径传给子 CLI，使宿主和子进程使用同一配置位置。不同 cwd 的 npx 或桌面客户端应显式指定绝对路径。
+MCP 启动时把解析后的 `.env` 绝对路径传给子 CLI。默认用户配置不受不同 cwd 影响，客户端无需传 `--env-file`；选择项目配置时显式传入，建议绝对路径。已有项目 Key 不自动迁移。
 
 ## 输入与持久化
 

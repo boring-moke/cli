@@ -14,7 +14,7 @@ boring-moke-cli | bmcli
     ├── video
     ├── video-batch
     ├── mcp
-    ├── config init | show
+    ├── config init | set-key | show
     ├── doctor [--check-api]
     ├── jobs list | show ID
     └── resume ID
@@ -29,6 +29,7 @@ boring-moke-cli | bmcli
 | `video-batch` | `--file`，`--concurrency 1..3` |
 | `mcp` | stdin/stdout JSON-RPC；全局 `--env-file`、`--data-dir` |
 | `config init` | 在选定位置创建空 Key 的 `.env` 模板，拒绝覆盖 |
+| `config set-key` | 隐藏输入 Key；`--stdin` 读取单行输入，已有文件只更新 Key |
 | `config show` | 显示选定 `.env` 的脱敏设置 |
 | `doctor` | 可选 `--check-api` |
 | `jobs list` / `jobs show ID` | 本地任务查询 |
@@ -45,7 +46,7 @@ bmcli ig generate --help
 bmcli ig mcp --help
 ```
 
-别名不会改变配置位置、数据目录或任务身份。帮助按根、功能、动作逐层展开，未知命令或不适用参数报错。
+默认配置是用户配置目录中的单个 `.env`；不自动读取 cwd 下的文件。`--env-file` 显式选择项目文件，相对路径基于 cwd。`config set-key --stdin` 由宿主通过 stdin 传入一行 Key 并关闭输入，Key 不作为参数且不在 JSON 中返回。别名不会改变配置位置、数据目录或任务身份。帮助按根、功能、动作逐层展开，未知命令或不适用参数报错。
 
 ## 维护者扩展
 

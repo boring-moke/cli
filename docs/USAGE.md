@@ -12,17 +12,28 @@
 
 注册表包尚未上传。发布成功后可使用 `npm i -g boring-moke-cli` 或 `cargo install boring-moke-cli --locked`。完整安装及平台范围见 [DISTRIBUTION.md](DISTRIBUTION.md)。
 
-## 2. 唯一本地配置：.env
+## 2. 单一 .env 与隐藏写入 Key
 
-默认读取当前工作目录下的 `.env`。通过全局 `--env-file PATH` 选定其他文件。相对文件路径以命令当前目录为基准，选定后使用该文件的绝对路径。
+默认选择用户配置目录中的一个 `.env`，不会自动读取当前工作目录下的文件：
 
-```powershell
-bmcli ig config init
+| 系统 | 默认文件 |
+| --- | --- |
+| Windows | `%APPDATA%\boring-moke-cli\image-generator\.env` |
+| macOS | `$HOME/Library/Application Support/boring-moke-cli/image-generator/.env` |
+| Linux | `${XDG_CONFIG_HOME:-$HOME/.config}/boring-moke-cli/image-generator/.env` |
+
+首次使用推荐：
+
+```sh
+bmcli ig config set-key
 bmcli ig config show --json
-bmcli --env-file D:\projects\BoringMokeCli\.env ig config show --json
 ```
 
-`config init` 跨平台创建一个空 Key 模板，已存在时拒绝覆盖。它不会请求密钥、不联网、不提交媒体任务。之后在本机编辑 `.env`：
+`config set-key` 要求在本机终端隐藏输入 Key，输入不回显。文件不存在时自动创建默认地址模板；文件已存在时只修改 `BMCLI_API_KEY`，保留其他配置。`--json` 的结果不会回传密钥。
+
+自动化可用 `bmcli ig config set-key --stdin --json`，由宿主安全地向子进程 stdin 写入一行 Key（可带末尾换行）并关闭输入。不要把 Key 当作命令参数或聊天内容。交互隐藏输入需要终端，自动化使用 `--stdin`。
+
+`config init` 仍用于创建空 Key 模板，不联网、不索取密钥，已存在时拒绝覆盖：
 
 ```dotenv
 BMCLI_BASE_URL=https://api.ccimz.com
@@ -31,15 +42,25 @@ BMCLI_IMAGE_MODEL=gpt-image-2-c
 BMCLI_DATA_DIR=.bmcli-data
 ```
 
-仅支持这四个配置键。`BMCLI_DATA_DIR` 的相对值以 `.env` 父目录为基准；媒体默认保存到该数据目录的 `outputs/`。命令选项 `--data-dir` 可为某次调用指定数据目录。
+只有这四个配置键。`BMCLI_DATA_DIR` 的相对值以所选 `.env` 父目录为基准，媒体默认在其 `outputs/`。本次调用可用 `--data-dir` 另选数据位置，恢复时保持一致。
 
-仓库发布 `.env-sample`，实际 `.env` 仅保存在本地，被 Git、Cargo 和 npm 包排除。不要在聊天、参数、批次 JSON 或客户端配置中提供密钥。`config show` 返回脱敏信息，不返回 Key 明文。
+### 显式项目文件
 
-默认 `.env` 尚未创建时，本地预览和配置查看可使用上述非秘密默认值；需要密钥的操作仍会失败。显式传入的 `--env-file` 不存在时会报错，初始化命令可以创建它。
+全局 `--env-file PATH` 选定另一份文件，相对路径基于命令 cwd。已有项目文件不会自动迁移 Key，继续使用时明确指定：
 
-文件最大 64 KiB。支持 UTF-8 BOM、CRLF、空行、整行注释、单引号与双引号值；未引号值可在空白后的 `#` 添加行尾注释。重复键、未知键、无效格式会报错。不支持 `export`、多行值或变量展开。Key 中不得含控制字符。
+```powershell
+bmcli --env-file D:\projects\BoringMokeCli\.env ig config show --json
+bmcli --env-file D:\projects\BoringMokeCli\.env ig config set-key
+bmcli --env-file D:\projects\BoringMokeCli\.env ig generate --prompt "一只猫" --dry-run --json
+```
 
-API 地址接受 HTTPS 站点根地址或 `/v1`，不得含账号、查询参数或片段。工具统一拼接接口前缀。模板服务与模型的真实兼容性、权限和额度尚未验证。
+默认文件尚未创建时，本地预览和配置查看允许非秘密默认值；需要密钥的操作仍失败。显式选定文件不存在时，普通查看或执行会报错；`config init` 和 `config set-key` 可以创建它。
+
+`.env-sample` 可发布，真实配置仅本地保存，不进入 Git、Cargo 或 npm 包。`config show` 返回脱敏设置。不要在批次 JSON、MCP 配置或工具参数中填写 Key。
+
+文件最大 64 KiB，支持 UTF-8 BOM、CRLF、空行、整行注释与单双引号值。未引号值可在空白后的 `#` 添加行尾注释。重复键、未知键和无效格式报错；不支持 export、多行值或变量展开，Key 不得有控制字符。
+
+API 地址接受 HTTPS 根地址或 `/v1`，不得含账号、查询参数或片段。模板服务和模型的实际兼容性、权限与效果本轮未真实验证。
 
 ## 3. 命令和共用选项
 
@@ -50,7 +71,7 @@ API 地址接受 HTTPS 站点根地址或 `/v1`，不得含账号、查询参数
 | `bmcli ig batch` | 最多 20 项图片生成任务 |
 | `bmcli ig video` | 一个视频，自动查询和下载 |
 | `bmcli ig video-batch` | 最多 20 项视频任务 |
-| `bmcli ig config init` / `show` | 创建模板 / 查看脱敏设置 |
+| `bmcli ig config init` / `set-key` / `show` | 空模板 / 隐藏写 Key / 脱敏设置 |
 | `bmcli ig doctor` | 本地检查；`--check-api` 额外只读模型查询 |
 | `bmcli ig jobs list` / `show ID` | 查看本地请求及状态 |
 | `bmcli ig resume ID` | 按保存的参数恢复 |
@@ -58,7 +79,7 @@ API 地址接受 HTTPS 站点根地址或 `/v1`，不得含账号、查询参数
 
 | 选项 | 说明 |
 | --- | --- |
-| `--env-file PATH` | 全局配置文件路径；默认当前目录的 `.env` |
+| `--env-file PATH` | 全局配置文件路径；默认用户配置目录中的 `.env`，相对参数基于 cwd |
 | `--json` | 单次 CLI 操作的结果 JSON 写 stdout，提示写 stderr |
 | `--data-dir DIR` | 本次调用的数据目录；恢复时保持一致 |
 | `--request-id ID` | 生成操作的稳定标识；省略时自动创建 |
@@ -165,13 +186,13 @@ Ctrl+C 请求停止本地等待；同步 HTTP 可能要等响应或请求超时�
 | 问题 | 处理 |
 | --- | --- |
 | 密钥未设置 | 在选定的本地 `.env` 填写 `BMCLI_API_KEY` |
-| 找不到配置 | 检查当前目录，或使用绝对路径 `--env-file` |
-| config init 拒绝 | 文件已存在；手动编辑原文件，或指定新的文件路径 |
+| 找不到配置 | 通过 `config show --json` 查看用户配置路径；项目文件显式用 `--env-file` |
+| config init 拒绝 | 文件已存在；用 `config set-key` 更新 Key，或显式选择新文件 |
 | HTTP 401 / 模型拒绝 | 核对同一服务的密钥、模型权限与参数 |
 | 限流 | 降低并发并检查其他进程 |
 | ID 参数冲突 | 恢复原任务，或为新创作使用新 ID |
 | 提交结果未知 | 先核对服务控制台，不自动重提 |
 | 保存失败 | 修复目录权限或磁盘空间，按原 ID 恢复 |
-| MCP 无输出 | 等待客户端握手；检查 stderr、可执行文件路径及绝对 `--env-file` |
+| MCP 无输出 | 等待客户端握手；检查 stderr、程序路径和同用户配置；项目文件检查 `--env-file` |
 
 命令结构见 [COMMANDS.md](COMMANDS.md)，实现边界见 [ARCHITECTURE.md](ARCHITECTURE.md)。本轮测试结果记录在完整本地交付的 `docs/TESTING.md`。
